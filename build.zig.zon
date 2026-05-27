@@ -1,10 +1,9 @@
 .{
-    .name = "zl",
+    .name = .zl,
     .version = "0.0.0",
+    .fingerprint = 0xd00daef06e87caa7,
     .minimum_zig_version = "0.12.0",
-    .dependencies = .{
-        .raylib = .{ .path = "lib/raylib" },
-    },
+    .dependencies = .{},
     .paths = .{
         // This makes *all* files, recursively, included in this package. It is generally
         // better to explicitly list the files and directories instead, to insure that

@@ -1,4 +1,5 @@
 const std = @import("std");
+
 pub fn IndexStr(comptime alphabet: []const u8) type {
     const base = alphabet.len;
     const max_len = freeMonoidReprLen(base, std.math.maxInt(isize));

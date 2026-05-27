@@ -1,0 +1,20 @@
+[project]
+name = "pyecksell"
+version = "0.0.1"
+authors = [
+  { name="Benjamin Lewington", email="benjamin.lewington1991@gmail.com" },
+]
+description = "Relocatable, strongly-typed spreadsheet tool"
+readme = "README.md"
+requires-python = "==3.13.*"
+classifiers = [
+    "Programming Language :: Python :: 3",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest",
+]
+
+[project.scripts]
+ecksell-spreadsheet = "spreadsheet:main"

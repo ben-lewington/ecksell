@@ -1,0 +1,8 @@
+pyproject.toml
+spreadsheet.py
+pyecksell.egg-info/PKG-INFO
+pyecksell.egg-info/SOURCES.txt
+pyecksell.egg-info/dependency_links.txt
+pyecksell.egg-info/entry_points.txt
+pyecksell.egg-info/requires.txt
+pyecksell.egg-info/top_level.txt
