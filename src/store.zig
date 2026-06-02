@@ -1,8 +1,112 @@
 const std = @import("std");
 
-pub const Table = struct {
+pub fn SegList(comptime T: type, comptime options: struct {
+    Len: type = usize,
+    first_seg_size_bytes: usize = std.heap.pageSize(),
+}) type {
+    const first_seg_log2 = std.math.log2_int_ceil(usize, options.first_seg_size_bytes);
+    const first_seg_size_bytes = options.first_seg_size_bytes;
+    const first_seg_num_elems = @max(1, first_seg_size_bytes / @sizeOf(T));
+    const total_shelves = @bitSizeOf(options.Len) - (@log2(@as(f16, first_seg_num_elems)) + 1);
 
-};
+    // const BoxIndex = std.math.IntFittingRange(0, 1 << (total_shelves));
+
+    return struct {
+        segments: [total_shelves][*]T = undefined,
+        segments_ix: i16 = -1,
+        len: options.Len = 0,
+
+        const Self = @This();
+        pub fn deinit(self: *Self, alloc: std.mem.Allocator) void {
+            if (self.segments_ix < 0) return;
+            for (self.segments[0..@intCast(self.segments_ix + 1)], 0..) |sbuf, ix| {
+                alloc.free(sbuf[0..segIxToBufSize(@intCast(ix))]);
+            }
+        }
+
+        fn segIxToBufSize(seg_ix: i16) usize {
+            const next_cap_log2: i16 = @as(i16, first_seg_log2) + seg_ix;
+            const next_size_bytes = @as(usize, 1) << @intCast(next_cap_log2);
+            return next_size_bytes / @sizeOf(T);
+        }
+
+        pub fn segmentsSlice(self: *Self, seg_ix: i16) []const T {
+            return self.segments[@intCast(seg_ix)][0..segIxToBufSize(seg_ix)];
+        }
+
+        pub fn allocNext(self: *Self, alloc: std.mem.Allocator) !void {
+            const seg_ix: i16 = self.segments_ix + 1;
+            const buf = try alloc.alloc(T, segIxToBufSize(seg_ix));
+            self.segments[@intCast(seg_ix)] = buf.ptr;
+            self.segments_ix = seg_ix;
+        }
+
+        pub fn capacity(self: *Self) usize {
+            return totalCapUpTo(self.segments_ix + 1);
+        }
+
+        pub fn totalCapUpTo(segments_ix: i16) usize {
+            return first_seg_num_elems * (std.math.pow(usize, 2, @intCast(segments_ix)) - 1);
+        }
+
+        pub fn append(self: *Self, item: T) !void {
+            if (self.len == self.capacity()) return error.CurrentBlockFull;
+            std.debug.assert(self.len < self.capacity());
+            const last_block_len = self.len - totalCapUpTo(self.segments_ix);
+            self.segments[@intCast(self.segments_ix)][last_block_len] = item;
+            self.len += 1;
+        }
+
+        pub fn appendSlice(self: *Self, items: []const T) !usize {
+            const cap = self.capacity();
+            if (self.len == cap) return error.CurrentBlockFull;
+            std.debug.assert(self.len < cap);
+            const write_len = @min(cap - self.len, items.len);
+            @memcpy(
+                self.segments[@intCast(self.segments_ix)][self.len .. self.len + write_len],
+                items[0..write_len],
+            );
+            self.len += write_len;
+
+            return write_len;
+        }
+
+        pub fn appendAlloc(self: *Self, alloc: std.mem.Allocator, item: T) !void {
+            if (self.len == self.capacity()) try self.allocNext(alloc);
+            self.segments[@intCast(self.segments_ix)][self.len - totalCapUpTo(self.segments_ix)] = item;
+            self.len += 1;
+        }
+
+        pub fn appendSliceAlloc(self: *Self, alloc: std.mem.Allocator, items: []const T) !void {
+            if (self.len == self.capacity()) try self.allocNext(alloc);
+            var written = self.appendSlice(items);
+            while (written < items.len) {
+                try self.allocNext(alloc);
+                written += self.appendSlice(items[written..]);
+            }
+        }
+    };
+}
+
+test {
+    var sl: SegList(usize, .{ .Len = usize }) = .{};
+
+    defer sl.deinit(std.testing.allocator);
+
+    try std.testing.expectError(error.CurrentBlockFull, sl.append(0));
+    try sl.allocNext(std.testing.allocator);
+    try sl.append(1);
+    try std.testing.expectEqualSlices(usize, &.{1}, sl.segments[0][0..sl.len]);
+    const n = 512;
+    const si: [n]usize = .{1} ** n;
+    const s: []const usize = si[0..n];
+
+    const written = try sl.appendSlice(s);
+    try std.testing.expectEqual(511, written);
+    try std.testing.expectError(error.CurrentBlockFull, sl.appendSlice(s[written..]));
+}
+
+pub const Table = struct {};
 
 pub const Schema = struct {
     tape: []Type,
@@ -131,4 +235,8 @@ pub fn takeTopEnum(comptime T: type, comptime E: type, t: T) E {
     const s = @sizeOf(T) - @sizeOf(E);
     const ev: @typeInfo(E).@"enum".tag_type = @truncate(self_int >> s);
     return @enumFromInt(ev);
+}
+
+test {
+    std.testing.refAllDecls(@This());
 }

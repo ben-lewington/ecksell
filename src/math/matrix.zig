@@ -3,19 +3,20 @@ const std = @import("std");
 pub fn Matrix(comptime spec: MatrixSpec) type {
     return struct {
         const M = @This();
-
-        comptime matrix_spec: MatrixSpec = spec,
-        data: [spec.len()]spec.Repr = b: {
+        pub const @"0" = std.mem.zeroes(M);
+        pub const @"1": M = b: {
+            expectSquareMatrix();
             var o: [spec.len()]spec.Repr = @splat(0);
             for (0..spec.n) |rix| {
                 for (0..spec.m) |cix| {
                     if (rix == cix) o[rix * spec.m + cix] = 1;
                 }
             }
-            break :b o;
-        },
+            break :b .{ .data = o };
+        };
 
-        pub const @"0" = std.mem.zeroes(M);
+        comptime matrix_spec: MatrixSpec = spec,
+        data: [spec.len()]spec.Repr = @splat(0),
 
         pub fn init(data: [spec.len()]spec.Repr) M {
             return .{ .data = data };
@@ -41,52 +42,56 @@ pub fn Matrix(comptime spec: MatrixSpec) type {
             for (&self.data, other.data) |*s, o| s.* *= o;
         }
 
-        pub fn div(self: *M, other: *const M) void {
+        pub fn pdiv(self: *M, other: *const M) void {
             for (&self.data, other.data) |*s, o| s.* /= o;
         }
 
-        pub fn reprCast(self: *M, comptime Repr: type, out: *Matrix(.{
-            .n = self.matrix_spec.n,
-            .m = self.matrix_spec.m,
-            .Repr = Repr,
-        })) void {
-            for (self.data, 0..) |d, i| {
-                out[i] = switch (@typeInfo(self.matrix_spec.Repr)) {
-                    .int => switch (@typeInfo(Repr)) {
-                        .int => @intCast(d),
-                        .float => @floatFromInt(d),
-                        else => unreachable,
-                    },
-                    .float => switch (@typeInfo(Repr)) {
-                        .int => @trunc(d),
-                        .float => d,
-                        else => unreachable,
-                    },
-                };
+        pub fn pinvert(self: *M) void {
+            for (&self.data) |*s| s.* = @divExact(1, s.*);
+        }
+
+        pub fn diagonal(values: [spec.n]spec.Repr) M {
+            expectSquareMatrix();
+            var ret: M = .@"0";
+            for (0..spec.n) |r| for (0..spec.m) |c| {
+                if (r == c)
+                    ret.data[r * spec.n + c] = values[r];
+            };
+            return ret;
+        }
+
+        pub fn translate(values: [spec.n - 1]spec.Repr) M {
+            expectSquareMatrix();
+            var ret: M = .@"1";
+            for (values, 0..) |v, i| {
+                ret.data[(i + 1) * spec.n - 1] = v;
             }
+            return ret;
+        }
+
+        pub fn reprCast(self: *const M, comptime Repr: type, out: *Matrix(spec.cast(Repr))) void {
+            for (self.data, 0..) |d, i| out.data[i] = elemCast(d, Repr);
         }
 
         /// for vectors and points, we don't need to mutate any runtime data to transpose.
         /// as such, we can use a const pointer
-        pub fn transposeLinear(self: *const M) *const Matrix(self.matrix_spec.transpose()) {
-            self.expectLinear();
+        pub fn transposeLinear(self: *const M) *const Matrix(spec.transpose()) {
+            expectLinear();
             return @ptrCast(self);
         }
 
-        pub fn transpose(self: *M) *Matrix(self.matrix_spec.transpose()) {
+        pub fn transpose(self: *M) *Matrix(spec.transpose()) {
             // for linear matrices (points or vectors), transpose only affects the comptime metadata
             if (spec.n == 1 or spec.m == 1) return @ptrCast(self);
             // for square matrices, a transpose as a permutation can be decomposed into disjoint swaps.
             // it is sufficient to walk the upper half triangle and swap each.
             if (spec.n == spec.m) {
-                for (0..spec.m) |c| {
-                    for (0..spec.n) |r| {
-                        if (c <= r) continue;
-                        const cur_ix = r * spec.n + c;
-                        const transp_ix = c * spec.n + r;
-                        std.mem.swap(spec.Repr, &self.data[cur_ix], &self.data[transp_ix]);
-                    }
-                }
+                for (0..spec.m) |c| for (0..spec.n) |r| if (c > r)
+                    std.mem.swap(
+                        spec.Repr,
+                        &self.data[r * spec.n + c],
+                        &self.data[c * spec.n + r],
+                    );
                 return @ptrCast(self);
             }
             // for rectangular matrices, a transpose as a permutation can create abritrary cycles.
@@ -125,24 +130,24 @@ pub fn Matrix(comptime spec: MatrixSpec) type {
         }
 
         pub fn matMul(self: *const M, other: *const M, out: *M) void {
-            self.expectSquareMatrix();
+            expectSquareMatrix();
             anyMatMul(self, other, out);
         }
 
         pub fn dot(self: *const M, other: *const M) spec.Repr {
-            self.expectVectorLike();
-            var outp: Matrix(.{ .n = 1, .m = 1, .Repr = spec.Repr }) = .init(.{0});
+            expectVectorLike();
+            var outp: Matrix(.{ .n = 1, .m = 1, .Repr = spec.Repr }) = .@"0";
             anyMatMul(self.transposeLinear(), other, &outp);
             return outp.popScalar();
         }
 
         pub fn popScalar(self: *const M) spec.Repr {
-            self.expectScalarLike();
+            expectScalarLike();
             return self.data[0];
         }
 
         pub fn euclideanLen2(self: *const M) spec.Repr {
-            self.expectVectorLike();
+            expectVectorLike();
             var out: spec.Repr = 0;
             for (self.data) |d| {
                 out += d * d;
@@ -151,7 +156,7 @@ pub fn Matrix(comptime spec: MatrixSpec) type {
         }
 
         pub fn manhattanLen(self: *const M) spec.Repr {
-            self.expectVectorLike();
+            expectVectorLike();
             var out: spec.Repr = 0;
             for (self.data) |d| {
                 out += @abs(d);
@@ -160,6 +165,7 @@ pub fn Matrix(comptime spec: MatrixSpec) type {
         }
 
         pub fn normalize(self: *M) void {
+            expectVectorLike();
             const l: spec.Repr = std.math.sqrt(self.euclideanLen2());
             self.scale(1 / l);
         }
@@ -169,7 +175,7 @@ pub fn Matrix(comptime spec: MatrixSpec) type {
             out: *Matrix(self.matrix_spec.homogenousSpec()),
             opts: struct { dim_ix: ?usize = null },
         ) !void {
-            self.expectVectorLike();
+            expectVectorLike();
             const dim_ix = opts.dim_ix orelse self.matrix_spec.n - 1;
             const divisor = self.data[dim_ix];
             if (divisor == 0) return error.DivisionByZero;
@@ -185,45 +191,45 @@ pub fn Matrix(comptime spec: MatrixSpec) type {
             std.debug.assert(@sizeOf(M) == @sizeOf(spec.Repr) * spec.len());
         }
 
-        fn expectScalarLike(self: *const M) void {
-            _ = self;
+        fn expectScalarLike() void {
             if (spec.m != 1 or spec.n != 1) @compileError("expected a 1x1 matrix");
         }
 
-        fn expectVectorLike(self: *const M) void {
-            _ = self;
+        fn expectVectorLike() void {
             if (spec.m != 1) @compileError("expected a vector with one column");
         }
 
-        fn expectLinear(self: *const M) void {
-            _ = self;
+        fn expectLinear() void {
             if (spec.m != 1 and spec.n != 1) @compileError("expected a vector or a point");
         }
 
-        fn expectSquareMatrix(self: *const M) void {
-            _ = self;
+        fn expectSquareMatrix() void {
             if (spec.m != spec.n) @compileError("expected a square matrix");
         }
     };
 }
 
-const MatrixSpec = struct {
+
+pub const MatrixSpec = struct {
     n: comptime_int,
     m: comptime_int,
     Repr: type = f32,
+
+    fn vector(comptime n: comptime_int, Repr: type) MatrixSpec {
+        return .{
+            .n = n,
+            .m = 1,
+            .Repr = Repr,
+        };
+    }
 
     pub fn len(self: MatrixSpec) usize {
         return @intCast(self.n * self.m);
     }
 
-    pub fn reType(comptime self: MatrixSpec, comptime Repr: type) MatrixSpec {
-        return .{
-            .n = self.n,
-            .m = self.m,
-            .Repr = Repr
-        };
+    pub fn cast(comptime self: MatrixSpec, comptime Repr: type) MatrixSpec {
+        return .{ .n = self.n, .m = self.m, .Repr = Repr };
     }
-
 
     pub fn transpose(self: MatrixSpec) MatrixSpec {
         return .{
@@ -286,7 +292,7 @@ pub fn isMatrix(comptime T: type) void {
 }
 
 pub fn matrixCast(v: anytype) Matrix(v.matrix_spec) {
-    isMatrix(v);
+    isMatrix(@TypeOf(v));
     return v;
 }
 
@@ -302,12 +308,28 @@ fn anyMatMul(left: anytype, right: anytype, out: *Matrix(MatrixSpec.mulSpec(left
         for (0..new_cols) |c| {
             const out_ix = r * new_cols + c;
             out.data[out_ix] = 0;
-            // c_{i, j} = sum_{k in shared_rc} a_{i, k} * b {k, i}
+            // c_{i, j} = sum_{k in shared_rc} a_{i, k} * b_{k, i}
             for (0..lsp.m) |s| {
                 out.data[out_ix] += left.data[r * shared_rc + s] * right.data[s * new_cols + c];
             }
         }
     }
+}
+
+pub fn elemCast(elem: anytype, Into: type) Into {
+    return switch (@typeInfo(@TypeOf(elem))) {
+        .int => switch (@typeInfo(Into)) {
+            .int => @intCast(elem),
+            .float => @floatFromInt(elem),
+            else => unreachable,
+        },
+        .float => switch (@typeInfo(Into)) {
+            .int => @trunc(elem),
+            .float => @floatCast(elem),
+            else => unreachable,
+        },
+        else => unreachable,
+    };
 }
 
 test {
@@ -331,15 +353,15 @@ test "transpose_works" {
 }
 
 test "dot" {
-    const x: Matrix(.{.n = 3, .m = 1}) = .init(.{ 0, 1, 2 });
-    const y: Matrix(.{.n = 3, .m = 1}) = .init(.{ 1, 2, 3 });
+    const x: Matrix(.{ .n = 3, .m = 1 }) = .init(.{ 0, 1, 2 });
+    const y: Matrix(.{ .n = 3, .m = 1 }) = .init(.{ 1, 2, 3 });
 
     try std.testing.expectEqual(8, x.dot(&y));
 }
 
 test "homogenous" {
-    var x: Matrix(.{.n = 3, .m = 1}) = .init(.{ 0, 1, 2 });
-    var o: Matrix(.{.n = 2, .m = 1}) = .@"0";
+    var x: Matrix(.{ .n = 3, .m = 1 }) = .init(.{ 0, 1, 2 });
+    var o: Matrix(.{ .n = 2, .m = 1 }) = .@"0";
     try x.projectHomogenous(&o, .{});
 
     try std.testing.expectEqual(.{ 0.0, 0.5 }, o.data);
@@ -353,9 +375,9 @@ test "homogenous" {
 }
 
 test "lens" {
-    var x: Matrix(.{.n = 3, .m = 1}) = .init(.{ 0, 1, 2 });
+    var x: Matrix(.{ .n = 3, .m = 1 }) = .init(.{ 0, 1, 2 });
 
-    isMatrix(Matrix(.{.n = 3, .m = 1}));
+    isMatrix(Matrix(.{ .n = 3, .m = 1 }));
     try std.testing.expectEqual(5, x.euclideanLen2());
     try std.testing.expectEqual(3, x.manhattanLen());
 

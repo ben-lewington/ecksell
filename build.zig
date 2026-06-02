@@ -11,7 +11,7 @@ pub fn buildWindow(b: *std.Build, optimize: std.builtin.OptimizeMode) *std.Build
     glfw_zig.linkSystemLibrary("glfw", .{});
 
     const glfw_mod = b.createModule(.{
-        .root_source_file = b.path("src/window/Window.zig"),
+        .root_source_file = b.path("src/window.zig"),
         .target = b.graph.host,
         .optimize = optimize,
         .imports = &.{
@@ -84,6 +84,10 @@ pub fn build(b: *std.Build) void {
         }, .target = b.graph.host },
     );
     render.addImport("math", math);
+    render.addAnonymousImport("stbtt", .{
+        .root_source_file = b.path("src/render/stbtt.zig"),
+        .link_libc = true,
+    });
 
     const window = buildWindow(b, optimize);
     window.addImport("math", math);
@@ -102,9 +106,10 @@ pub fn build(b: *std.Build) void {
             .target = target,
         }),
     });
+    exe.root_module.addImport("math", math);
     exe.root_module.addImport("zl", zl);
     exe.root_module.addImport("render", render);
-    exe.root_module.addImport("Window", window);
+    exe.root_module.addImport("window", window);
     exe.root_module.linkSystemLibrary("glfw", .{});
 
     b.installArtifact(exe);

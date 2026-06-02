@@ -1,7 +1,7 @@
 const std = @import("std");
 const math = @import("math");
 const Vec2 = math.Vec2;
-const Lattice2 = math.Vector(2, isize);
+const Lattice2 = math.Lattice2;
 
 position: struct {
     root: Lattice2,
@@ -14,8 +14,8 @@ const CellPosition = @This();
 
 pub fn max(self: *const CellPosition) Lattice2 {
     return .init(.{
-        @intFromFloat(@divFloor(self.window.width, self.grid_item.x)),
-        @intFromFloat(@divFloor(self.window.height, self.grid_item.y)),
+        @intFromFloat(@divFloor(self.window[0], self.grid_item[0])),
+        @intFromFloat(@divFloor(self.window[1], self.grid_item[1])),
     });
 }
 

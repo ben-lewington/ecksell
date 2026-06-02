@@ -2,46 +2,208 @@ const std = @import("std");
 const zl = @import("zl");
 const render = @import("render");
 const math = @import("math");
-const Window = @import("Window");
+const window = @import("window");
+const Window = window.Window;
+const Storage = @import("Storage.zig");
 
 const gl = render.gl;
-const app = @import("app.zig");
-const Storage = @import("Storage.zig");
 
 const Rect = math.Vec4;
 const IxStr = zl.AlphabetIndex("ABCDEFGHIJKLMNOPQRSTUVWXYZ");
 
 pub const std_options: std.Options = .{ .log_level = .info };
 
-var state: app.State = .{
+var state: zl.State = .{
     .mode = .normal,
     .screen = undefined,
     .current_input = std.mem.zeroes(Rect(f32)),
 };
 
-var cfg: app.Config = .{
+var cfg: zl.Config = .{
     .pad = 2,
     .grid_item = .{ .x = 50.0, .y = 20.0 },
     .modal_dim = .{ .x = 50.0, .y = 20.0 },
     .curs_velocity = .{ .x = 6.0, .y = 4.0 },
+    .font_size = 32,
 };
 
 pub fn main(init: std.process.Init) !void {
-    var window: Window = undefined;
-    try window.initPinned(init.io, "zl sheets", 600, 480);
-    defer window.deinit();
+    const ttf_font: [:0]const u8 = @embedFile("res/Hack-Regular.ttf");
+    // const bitmap = try init.gpa.alloc(u8, 1 << 20);
+    // defer init.gpa.free(bitmap);
+    // const cdata = try init.gpa.alloc(stbtt.stbtt_bakedchar, 96);
+    // defer init.gpa.free(cdata);
 
-    try gl.load(window.glLoader());
+    var text_renderer: render.Text = try .init(ttf_font, init.gpa, .{});
+    defer text_renderer.deinit(init.gpa);
+    try text_renderer.setCurFontSize(init.gpa, .int(32));
 
-    while (!window.closed()) {
-        const width, const height = window.getWindowSize();
+
+    var win: Window = undefined;
+    try win.initPinned(init.io, "zl sheets", 600, 480);
+    defer win.deinit();
+
+    try gl.load(win.glLoader());
+    gl.glEnable(gl.GL_BLEND);
+    gl.glBlendFunc(gl.GL_SRC_ALPHA, gl.GL_ONE_MINUS_SRC_ALPHA);
+
+    const p = render.programs.text_renderer;
+    const text_prog = try p.make();
+
+    const text = "Hello";
+    var text_info = try text_renderer.renderText(init.gpa, text, .{0, 0});
+    defer text_info.deinit(init.gpa);
+    const rs = text_prog.makeRenderSourceImm(text_info.vertices);
+    for (text_info.vertices) |v| {
+        std.debug.print("vertex pos: {any}, uv: {any}\n", .{v.vPos.data, v.vUv.data});
+    }
+
+    var window_bounds: math.Cube2 = .@"0";
+    while (!win.closed()) {
+        defer win.swapBuffers();
+
+        const width, const height = win.getWindowSize();
+        gl.glViewport(0, 0, @intCast(width), @intCast(height));
+        gl.glScissor(0, 0, @intCast(width), @intCast(height));
+        window_bounds.set(.y, &.init(.{ @floatFromInt(width), @floatFromInt(height) }));
+
+        gl.glClearColor(0.1, 0.1, 0.1, 0);
+        gl.glClear(gl.GL_COLOR_BUFFER_BIT);
+
+        const transform = math.vertexToGLCoordsAffine(.init(.{width, height}));
+        try text_prog.render(
+            .{
+                .depth = .init(.{0}),
+                .input_df = .init(.{text_renderer.cur_texture.?}),
+                .multiplier = .init(.{100}),
+                .color = .init(.{ 1.0, 1.0, 1.0 }),
+                .transform = transform,
+            },
+            rs,
+            .{ .mode = .triangles },
+        );
+    }
+}
+
+pub fn main1(init: std.process.Init) !void {
+    var win: Window = undefined;
+    try win.initPinned(init.io, "zl sheets", 600, 480);
+    defer win.deinit();
+
+    try gl.load(win.glLoader());
+    gl.glEnable(gl.GL_BLEND);
+    gl.glBlendFunc(gl.GL_SRC_ALPHA, gl.GL_ONE_MINUS_SRC_ALPHA);
+
+    const prog = render.programs.box_renderer;
+    const compiled = try prog.make();
+
+    const box: math.Cube2 = .init(.{
+        .x0 = 50,
+        .x1 = 50,
+        .y0 = 100,
+        .y1 = 100,
+    });
+
+    var buf: std.ArrayList(prog.Inputs()) = try .initCapacity(init.gpa, 6);
+    defer buf.deinit(init.gpa);
+
+    var verts_it = box.iterateRenderVertices();
+    while (verts_it.next()) |v| {
+        std.debug.print("vertex pos: {any}, uv: {any}\n", .{v.pos.data, v.uv.data});
+        try buf.append(init.gpa, .{
+            .vPos = v.pos,
+            .vUv = v.uv,
+        });
+    }
+    const rs = compiled.makeRenderSourceImm(buf.items);
+
+    const color: math.Vec3 = .init(.{ 1.0, 1.0, 1.0 });
+    // const tick: f32 = 16.7;
+    var prev_ts: isize = @truncate(std.Io.Clock.real.now(init.io).toNanoseconds());
+    var window_bounds: math.Cube2 = .@"0";
+    while (!win.closed()) {
+        defer win.swapBuffers();
+
+        const ts: isize = @truncate(std.Io.Clock.real.now(init.io).toNanoseconds());
+        // const dt: f32 = @floatFromInt((ts - prev_ts));
+        prev_ts = ts;
+        const width, const height = win.getWindowSize();
+        const ww, const wh = b:{
+            var wwi, var whe = @as([2]c_int, .{0,0});
+            window.glfw.glfwGetWindowSize(win.inner, &wwi, &whe);
+            break :b @as([2]f32, .{@floatFromInt(wwi), @floatFromInt(whe)});
+        };
+
+        window_bounds.set(.y, &.init(.{ @floatFromInt(width), @floatFromInt(height) }));
+        std.debug.print("framebuffer: {any}, win: {},{}\n", .{window_bounds.inner.data, ww, wh});
 
         gl.glViewport(0, 0, @intCast(width), @intCast(height));
         gl.glScissor(0, 0, @intCast(width), @intCast(height));
 
-        gl.glClearColor(1000, 100, 10000, 0);
+        gl.glClearColor(0.2, 0.2, 0.2, 0);
         gl.glClear(gl.GL_COLOR_BUFFER_BIT);
-        window.swapBuffers();
+
+        const transform = math.vertexToGLCoordsAffine(.init(.{width, height}));
+        std.debug.print("transform: {any}\n", .{transform.data});
+
+        try compiled.render(
+            .{
+                .color = color,
+                .depth = .@"0",
+                .total_size = .init(.{ 200, 200 }),
+                .corner_radius = .init(.{5}),
+                .transform = transform,
+            },
+            rs,
+            .{ .mode = .triangles },
+        );
+
+        // _ = dt / tick;
+        // color.sub(&.splat(dt / (tick * 1000000000)));
+    }
+}
+
+pub fn main2(init: std.process.Init) !void {
+    var win: Window = undefined;
+    try win.initPinned(init.io, "zl sheets", 600, 480);
+    defer win.deinit();
+
+    try gl.load(win.glLoader());
+
+    const prog = render.programs.tris_no_uniforms_solid_color;
+    const compiled = try prog.make();
+
+    const rs = compiled.makeRenderSourceImm(&.{
+        .{ .aPos = .init(.{ 0.0, 0.5, 0.0 }) },
+        .{ .aPos = .init(.{ -0.5, -0.5, 0.0 }) },
+        .{ .aPos = .init(.{ 0.5, -0.5, 0.0 }) },
+    });
+
+
+    var color: math.Vec3 = .init(.{ 1.0, 0, 1.0 });
+    const tick: f32 = 16.7;
+    var prev_ts: isize = @truncate(std.Io.Clock.real.now(init.io).toNanoseconds());
+    while (!win.closed()) {
+        const ts: isize = @truncate(std.Io.Clock.real.now(init.io).toNanoseconds());
+        const dt: f32 = @floatFromInt((ts - prev_ts));
+        prev_ts = ts;
+        const width, const height = win.getWindowSize();
+
+        gl.glViewport(0, 0, @intCast(width), @intCast(height));
+        gl.glScissor(0, 0, @intCast(width), @intCast(height));
+
+        gl.glClearColor(1.0, 1.0, 0, 0);
+        gl.glClear(gl.GL_COLOR_BUFFER_BIT);
+
+        try compiled.render(
+            .{ .color = color },
+            rs,
+            .{ .mode = .triangles },
+        );
+        _ = dt / tick;
+        color.sub(&.splat(dt / (tick * 1000000000)));
+
+        win.swapBuffers();
     }
 }
 
