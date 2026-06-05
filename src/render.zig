@@ -2,7 +2,6 @@ const std = @import("std");
 const math = @import("math");
 pub const glb = @import("render/gl.zig");
 pub const gl = @import("gl");
-pub const shaders = @import("render/shaders.zig");
 pub const programs = @import("render/programs.zig");
 pub const Text = @import("render/Text.zig");
 const utils = @import("utils.zig");
@@ -72,8 +71,7 @@ pub const Program = struct {
                 inline for (@typeInfo(@TypeOf(uniforms)).@"struct".fields) |sf| {
                     const loc = gl.glGetUniformLocation(this.program, sf.name);
                     const val = @field(uniforms, sf.name);
-                    std.debug.print("{s}: {}: {any}\n", .{sf.name, loc, val.data});
-                    // std.debug.print("{s}: {}\n", .{sf.name, loc});
+                    std.debug.print("{s}: {}: {any}\n", .{ sf.name, loc, val.data });
                     if (loc >= 0) {
                         switch (sf.type) {
                             math.Vector(1, gl.GLuint) => {
@@ -136,21 +134,17 @@ pub const RenderSource = struct {
                                 else => @compileError("Unhandled gl float bits"),
                             },
                             .int => |ii| switch (ii.signedness) {
-                                .signed => {
-                                    switch (ii.bits) {
-                                        8 => gl.GL_BYTE,
-                                        16 => gl.GL_SHORT,
-                                        32 => gl.GL_INT,
-                                        else => @compileError("Unhandled gl uint bits"),
-                                    }
+                                .signed => switch (ii.bits) {
+                                    8 => gl.GL_BYTE,
+                                    16 => gl.GL_SHORT,
+                                    32 => gl.GL_INT,
+                                    else => @compileError("Unhandled gl uint bits"),
                                 },
-                                .unsigned => {
-                                    switch (ii.bits) {
-                                        8 => gl.GL_UNSIGNED_BYTE,
-                                        16 => gl.GL_UNSIGNED_SHORT,
-                                        32 => gl.GL_UNSIGNED_INT,
-                                        else => @compileError("Unhandled gl uint bits"),
-                                    }
+                                .unsigned => switch (ii.bits) {
+                                    8 => gl.GL_UNSIGNED_BYTE,
+                                    16 => gl.GL_UNSIGNED_SHORT,
+                                    32 => gl.GL_UNSIGNED_INT,
+                                    else => @compileError("Unhandled gl uint bits"),
                                 },
                             },
                             else => unreachable,

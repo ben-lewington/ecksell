@@ -22,6 +22,11 @@ pub fn Matrix(comptime spec: MatrixSpec) type {
             return .{ .data = data };
         }
 
+        pub fn initScalar(data: spec.Repr) M {
+            expectScalarLike();
+            return .{ .data = .{data} };
+        }
+
         pub fn splat(data: spec.Repr) M {
             return .{ .data = @splat(data) };
         }
@@ -192,7 +197,10 @@ pub fn Matrix(comptime spec: MatrixSpec) type {
         }
 
         fn expectScalarLike() void {
-            if (spec.m != 1 or spec.n != 1) @compileError("expected a 1x1 matrix");
+            if (spec.m != 1 or spec.n != 1) @compileError(std.fmt.comptimePrint(
+                "{}expected a 1x1 matrix, got {}x{}",
+                .{ M, spec.n, spec.m },
+            ));
         }
 
         fn expectVectorLike() void {
@@ -208,7 +216,6 @@ pub fn Matrix(comptime spec: MatrixSpec) type {
         }
     };
 }
-
 
 pub const MatrixSpec = struct {
     n: comptime_int,

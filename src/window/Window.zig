@@ -77,7 +77,7 @@ pub fn closed(self: *Window) bool {
     return c.glfwWindowShouldClose(self.inner) == c.GLFW_TRUE;
 }
 
-pub fn getWindowSize(self: *Window) struct { usize, usize } {
+pub fn getWindowSize(self: *Window) struct { c_int, c_int } {
     var width: c_int = 0;
     var height: c_int = 0;
     c.glfwGetFramebufferSize(self.inner, &width, &height);

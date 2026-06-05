@@ -12,8 +12,14 @@ static const char *vs_src =
 "layout(location = 0) in vec2 pos;\n"
 "layout(location = 1) in vec2 uv_in;\n"
 "out vec2 uv;\n"
+"uniform mat3x3 transform = mat3x3(\n"
+"1, 0, 0,\n"
+"0, 1, 0,\n"
+"0, 0, 1\n"
+");\n"
 "void main() {\n"
-"    gl_Position = vec4(pos, 0.0, 1.0);\n"
+"    vec3 to_ndc = transform * vec3(pos, 1.0);\n"
+"    gl_Position = vec4(to_ndc.xy, 0.0, 1.0);\n"
 "    uv = uv_in;\n"
 "}\n";
 
@@ -87,6 +93,26 @@ static unsigned char *read_file(const char *path, size_t *size_out) {
     return data;
 }
 
+static void write_ppm(const char *path, int width, int height) {
+    unsigned char *pixels = malloc(width * height * 3);
+    glReadPixels(0, 0, width, height, GL_RGB, GL_UNSIGNED_BYTE, pixels);
+
+    FILE *f = fopen(path, "wb");
+    if (!f) {
+        fprintf(stderr, "could not open %s\n", path);
+        free(pixels);
+        return;
+    }
+
+    fprintf(f, "P6\n%d %d\n255\n", width, height);
+    for (int y = height - 1; y >= 0; y--) {
+        fwrite(pixels + y * width * 3, 1, width * 3, f);
+    }
+
+    fclose(f);
+    free(pixels);
+}
+
 int main(void) {
     glfwInit();
 
@@ -111,7 +137,7 @@ int main(void) {
     stbtt_BakeFontBitmap(
         ttf,
         0,
-        96.0f,
+        24.0f,
         bitmap,
         512,
         512,
@@ -149,12 +175,10 @@ int main(void) {
 
     stbtt_GetBakedQuad(chars, 512, 512, 'A' - 32, &x, &y, &q, 1);
 
-    float scale = 0.01f;
-
-    float x0 = q.x0 * scale - 0.3f;
-    float y0 = -q.y0 * scale + 0.3f;
-    float x1 = q.x1 * scale - 0.3f;
-    float y1 = -q.y1 * scale + 0.3f;
+    float x0 = q.x0;
+    float y0 = y;
+    float x1 = q.x1;
+    float y1 = q.y1 - q.y0 + y;
 
     float verts[] = {
         x0, y0, q.s0, q.t0,
@@ -183,11 +207,19 @@ int main(void) {
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 
-    glUseProgram(program);
-
+    int wrote_frame = 0;
     while (!glfwWindowShouldClose(win)) {
         glClearColor(1, 1, 1, 1);
         glClear(GL_COLOR_BUFFER_BIT);
+        int width, height;
+        glfwGetFramebufferSize(win, &width, &height);
+        glViewport(0, 0, width, height);
+
+        float transform[9] = {
+            2 / (float)width, 0, -1,
+            0, -2 / (float)height, 1,
+            0, 0, 1,
+        };
 
         glUseProgram(program);
 
@@ -196,7 +228,13 @@ int main(void) {
 
         glBindVertexArray(vao);
         glUniform1i(glGetUniformLocation(program, "font_tex"), 0);
+        glUniformMatrix3fv(glGetUniformLocation(program, "transform"), 1, GL_TRUE, (const float *)&transform);
         glDrawArrays(GL_TRIANGLES, 0, 6);
+
+        if (!wrote_frame) {
+            write_ppm("frame.ppm", width, height);
+            wrote_frame = 1;
+        }
 
         glfwSwapBuffers(win);
         glfwPollEvents();

@@ -1,7 +1,8 @@
 const std = @import("std");
 const math = @import("math");
 const window = @import("window");
-const render = @import("render");
+const ui = @import("ui/root.zig");
+pub const render = @import("render");
 pub const CellPosition = @import("CellPosition.zig");
 
 pub const Mode = enum {
@@ -44,4 +45,5 @@ pub const Config = struct {
 test {
     std.testing.refAllDecls(@This());
     _ = @import("store.zig");
+    _ = @import("ui/widget.zig");
 }

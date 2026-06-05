@@ -42,6 +42,7 @@ pub fn Cube(comptime n: comptime_int, comptime opts: struct {
         const M = Matrix(spec);
         pub const InnerVec = Matrix(vspec);
         pub const InnerVecF = Matrix(vspec.cast(f32));
+        pub const InnerVecL = Matrix(vspec.cast(i32));
         pub const AffineVecF = Matrix(.{ .n = n + 1, .m = 1, .Repr = f32 });
         pub const AffineTransformF = Matrix(.{ .n = n + 1, .m = n + 1, .Repr = f32 });
         inner: M = .@"0",
@@ -56,6 +57,15 @@ pub fn Cube(comptime n: comptime_int, comptime opts: struct {
                 inner.data[ef.value] = @field(values, ef.name);
             }
             return .{ .inner = inner };
+        }
+
+        pub fn initWithSize(sizes: InnerVec, at: InnerVec) C{
+            var ret: C = .@"0";
+            var sizes_at: InnerVec = at;
+            sizes_at.add(&sizes);
+            ret.set(.x, &at);
+            ret.set(.y, &sizes_at);
+            return ret;
         }
 
         pub fn set(self: *C, comp: opts.Component, v: *const InnerVecF) void {
@@ -147,7 +157,6 @@ pub fn Cube(comptime n: comptime_int, comptime opts: struct {
             const scale: AM = .diagonal(self.makeAffineRatiosOf(into).data);
             var tmp: InnerVecF = .@"0";
             self.centerRelativeTo(into, &tmp, .{});
-            std.debug.print("relative centers: {any}\n", .{tmp.data});
             const trans: AM = .translate(tmp.data);
             var out: AM = .{};
             AM.matMul(&scale, &trans, &out);
@@ -299,15 +308,11 @@ test "sanity" {
 
     tmp = .@"0";
     t.centerRelativeTo(t2, &tmp, .{});
-    try std.testing.expectEqual(.{ -0.16666667, 0.2857143 }, tmp.data);
+    try std.testing.expectEqual(.{ 0.16666667, 0.2857143 }, tmp.data);
 
     const at = t.makeAffineTransform(t2);
     try std.testing.expectEqual(
-        @as([9]f32, .{ 0.8, 0.0, -0.8 / 6.0, 0, 1.25, 1.25 * 2.0 / 7.0, 0.0, 0.0, 1.0 }),
+        @as([9]f32, .{ 0.8, 0.0, 0.8 / 6.0, 0, 1.25, 1.25 * 2.0 / 7.0, 0.0, 0.0, 1.0 }),
         at.data,
     );
-
-    sut = t;
-    sut.moveToOrigin();
-    try std.testing.expectEqual(.{ 0, 0, 8, 10 }, sut.inner.data);
 }

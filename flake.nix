@@ -42,6 +42,7 @@
             libxkbcommon
             libGL
             glfw
+            glew
             wayland
           ];
         };

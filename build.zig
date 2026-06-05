@@ -97,6 +97,7 @@ pub fn build(b: *std.Build) void {
         .target = b.graph.host,
     });
     zl.addImport("math", math);
+    zl.addImport("render", render);
 
     const exe = b.addExecutable(.{
         .name = "zl_sheets",

@@ -1,6 +1,6 @@
 const std = @import("std");
 const math = @import("math");
-const stbtt = @import("stbtt");
+pub const stbtt = @import("stbtt");
 const gl = @import("gl");
 const programs = @import("programs.zig");
 const Text = @This();
@@ -34,6 +34,7 @@ pub fn setCurFontSize(self: *Text, alloc: std.mem.Allocator, font_size: math.Fra
         );
     }
     var font_tex: gl.GLuint = 0;
+    const w, const h = self.bitmap_dimensions;
     gl.glGenTextures(1, &font_tex);
     gl.glBindTexture(gl.GL_TEXTURE_2D, font_tex);
     gl.glPixelStorei(gl.GL_UNPACK_ALIGNMENT, 1);
@@ -41,8 +42,8 @@ pub fn setCurFontSize(self: *Text, alloc: std.mem.Allocator, font_size: math.Fra
         gl.GL_TEXTURE_2D,
         0,
         gl.GL_RED,
-        self.bitmap_dimensions[0],
-        self.bitmap_dimensions[1],
+        w,
+        h,
         0,
         gl.GL_RED,
         gl.GL_UNSIGNED_BYTE,
@@ -50,7 +51,14 @@ pub fn setCurFontSize(self: *Text, alloc: std.mem.Allocator, font_size: math.Fra
     );
     gl.glTexParameteri(gl.GL_TEXTURE_2D, gl.GL_TEXTURE_MIN_FILTER, gl.GL_LINEAR);
     gl.glTexParameteri(gl.GL_TEXTURE_2D, gl.GL_TEXTURE_MAG_FILTER, gl.GL_LINEAR);
+    gl.glTexParameteri(gl.GL_TEXTURE_2D, gl.GL_TEXTURE_WRAP_S, gl.GL_CLAMP_TO_EDGE);
+    gl.glTexParameteri(gl.GL_TEXTURE_2D, gl.GL_TEXTURE_WRAP_T, gl.GL_CLAMP_TO_EDGE);
     self.cur_texture = font_tex;
+}
+
+pub fn getCurFontData(self: *const Text) !Baked {
+    const ix = self.cur_size orelse return error.SetCurrentFont;
+    return self.glyph_renderers.get(ix) orelse return error.NoFontDataForCurrentFont;
 }
 
 pub fn init(
@@ -83,9 +91,10 @@ pub fn deinit(self: *Text, alloc: std.mem.Allocator) void {
     self.glyph_renderers.deinit(alloc);
 }
 
-const Baked = struct {
+pub const Baked = struct {
     bitmap: []u8,
     cdata: []stbtt.stbtt_bakedchar,
+    font_size: f32,
 
     pub fn init(
         ttf: [:0]const u8,
@@ -98,7 +107,7 @@ const Baked = struct {
     ) !Baked {
         const bmp_w, const bmp_h = bitmap_dimensions;
         const bitmap = try alloc.alloc(u8, @intCast(bmp_w * bmp_h));
-        const cdata = try alloc.alloc(stbtt.stbtt_bakedchar, 96);
+        const cdata = try alloc.alloc(stbtt.stbtt_bakedchar, @intCast(num_chars));
 
         const ret = stbtt.stbtt_BakeFontBitmap(
             ttf,
@@ -117,7 +126,19 @@ const Baked = struct {
         return .{
             .bitmap = bitmap,
             .cdata = cdata,
+            .font_size = font_size,
         };
+    }
+
+    pub fn measureWidth(self: *const Baked, text: []const u8) f32 {
+        var x: f32 = 0;
+
+        for (text) |ch| {
+            if (ch < 32 or ch >= 128) continue;
+            const s = self.cdata[ch - 32];
+            x += s.xadvance;
+        }
+        return x;
     }
 
     pub fn deinit(self: *Baked, alloc: std.mem.Allocator) void {
@@ -126,63 +147,50 @@ const Baked = struct {
     }
 };
 
-pub fn renderText(
+pub fn pushTextVerts(
     self: *const Text,
     alloc: std.mem.Allocator,
     content: []const u8,
     top_left: [2]f32,
-) !struct {
-    bounds: math.Cube2,
-    vertices: []XyUv,
-
-    pub fn deinit(this: *@This(), allocator: std.mem.Allocator) void {
-        allocator.free(this.vertices);
-    }
-} {
+    color: u32,
+    out: *std.ArrayList(programs.text_alpha_sample_red_channel.Inputs()),
+) !math.Cube2 {
     const glyph_renderer = self.glyph_renderers.get(
         self.cur_size orelse return error.NoFontSizeSet,
     ) orelse return error.NotSetUp;
-    var verts: std.ArrayList(XyUv) = try .initCapacity(alloc, 6 * content.len);
+
     var x, var y = top_left;
-    var text_pbox: ?math.Cube2 = null;
-    var q: stbtt.stbtt_aligned_quad = .{};
-    for (content) |ch| {
-        if (ch < self.char_start or ch >= self.char_start + self.num_chars) continue;
-        stbtt.stbtt_GetBakedQuad(
-            glyph_renderer.cdata.ptr,
-            self.bitmap_dimensions[0],
-            self.bitmap_dimensions[1],
-            ch - self.char_start,
-            &x,
-            &y,
-            &q,
-            1,
-        );
-        const tpbox: math.Cube2 = text_pbox orelse .init(.{
-            .x0 = q.x0,
-            .x1 = -q.y0,
-            .y0 = q.x1,
-            .y1 = -q.y1,
-        });
+    const w, const h = self.bitmap_dimensions;
+    var q: stbtt.stbtt_aligned_quad = undefined;
+    var out_m: math.Cube2 = .initWithSize(.@"0", .init(.{ x, y }));
+    for (content) |tch| {
+        if (tch < self.char_start or tch >= self.char_start + self.num_chars) continue;
+        stbtt.stbtt_GetBakedQuad(glyph_renderer.cdata.ptr, w, h, tch - 32, &x, &y, &q, 1);
 
-        text_pbox = math.Cube2.init(.{
-            .x0 = @min(q.x0, tpbox.get(.x, 0)),
-            .x1 = @min(q.y0, tpbox.get(.x, 1)),
-            .y0 = @max(q.x1, tpbox.get(.y, 0)),
-            .y1 = @max(q.y1, tpbox.get(.y, 1)),
-        });
+        const x0: f32 = q.x0;
+        const y0: f32 = q.y0;
+        const x1: f32 = q.x1;
+        const y1: f32 = q.y1;
 
-        try verts.appendSlice(alloc, &.{
-            .{ .vPos = .init(.{ q.x0, q.y0 }), .vUv = .init(.{ q.s0, q.t0 }) },
-            .{ .vPos = .init(.{ q.x1, q.y0 }), .vUv = .init(.{ q.s1, q.t0 }) },
-            .{ .vPos = .init(.{ q.x1, q.y1 }), .vUv = .init(.{ q.s1, q.t1 }) },
-            .{ .vPos = .init(.{ q.x0, q.y0 }), .vUv = .init(.{ q.s0, q.t0 }) },
-            .{ .vPos = .init(.{ q.x1, q.y1 }), .vUv = .init(.{ q.s1, q.t1 }) },
-            .{ .vPos = .init(.{ q.x0, q.y1 }), .vUv = .init(.{ q.s0, q.t1 }) },
+        const bbounds: math.Cube2 = out_m;
+
+        bbounds.calcUnion(.init(.{
+            .x0 = x0,
+            .x1 = y0,
+            .y0 = x1,
+            .y1 = y1,
+        }), &out_m);
+
+        try out.appendSlice(alloc, &.{
+            .{ .pos = .init(.{ x0, y0 }), .uv_in = .init(.{ q.s0, q.t0 }), .rgba_in = .init(.{color | 0xFF000000}) },
+            .{ .pos = .init(.{ x1, y0 }), .uv_in = .init(.{ q.s1, q.t0 }), .rgba_in = .init(.{color | 0xFF000000}) },
+            .{ .pos = .init(.{ x1, y1 }), .uv_in = .init(.{ q.s1, q.t1 }), .rgba_in = .init(.{color | 0xFF000000}) },
+
+            .{ .pos = .init(.{ x0, y0 }), .uv_in = .init(.{ q.s0, q.t0 }), .rgba_in = .init(.{color | 0xFF000000}) },
+            .{ .pos = .init(.{ x1, y1 }), .uv_in = .init(.{ q.s1, q.t1 }), .rgba_in = .init(.{color | 0xFF000000}) },
+            .{ .pos = .init(.{ x0, y1 }), .uv_in = .init(.{ q.s0, q.t1 }), .rgba_in = .init(.{color | 0xFF000000}) },
         });
     }
-    return .{
-        .bounds = text_pbox.?,
-        .vertices = try verts.toOwnedSlice(alloc),
-    };
+
+    return out_m;
 }

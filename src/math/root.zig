@@ -48,11 +48,11 @@ pub fn vertexToGLCoordsAffine(win_size: WordPosLattice2) Mat3x3 {
         @floatFromInt(win_size.data[0]),
         @floatFromInt(win_size.data[1]),
     });
-    return .init(.{ 1 / w, 0, -1, 0, -1 / h, 1, 0, 0, 1 });
+    return .init(.{ 2 / w, 0, -1, 0, -2 / h, 1, 0, 0, 1 });
 }
 
 pub fn affineTransformPixelSpace(scale: Vec2, translate: Vec2) Mat3x3 {
-    return .init(.{ scale[0], 0, translate[0], 0, scale[1], translate[1], 0, 0, 1 });
+    return .init(.{ scale.data[0], 0, translate.data[0], 0, scale.data[1], translate.data[1], 0, 0, 1 });
 }
 
 pub const Fraction = packed struct (u32) {
@@ -71,11 +71,22 @@ pub const Fraction = packed struct (u32) {
         };
     }
 
-    pub fn init(num: i16, denom: i16) Fraction {
-        return .{
+    pub fn init(num: i16, denom: i16) !Fraction {
+        var ret: Fraction = .{
             .num = num,
             .denom = denom,
         };
+
+        try ret.reduce();
+
+        return ret;
+    }
+
+    fn reduce(self: *Fraction) !void {
+        if (self.denom == 0) return error.ReducingInfiniteFraction;
+        const d = std.math.gcd(self.num, self.denom);
+        self.num = @divExact(self.num, d);
+        self.denom = @divExact(self.denom, d);
     }
 
     pub fn real(self: Fraction) f32 {
