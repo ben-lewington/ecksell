@@ -1,7 +1,7 @@
 const std = @import("std");
 const math = @import("math");
-const window = @import("window");
-const ui = @import("ui/root.zig");
+pub const window = @import("window");
+pub const ui = @import("ui/root.zig");
 pub const render = @import("render");
 pub const CellPosition = @import("CellPosition.zig");
 

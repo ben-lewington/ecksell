@@ -52,21 +52,18 @@ pub const box: render.Program = .{
         \\uniform vec2 total_size;
         \\uniform float corner_radius;
         \\
-        \\bool inCorner(vec2 point) {
-        \\    bool x_out = point.x >= total_size.x - corner_radius;
-        \\    bool y_out = point.y >= total_size.y - corner_radius;
-        \\    return x_out && y_out;
-        \\}
-        \\
         \\void main()
         \\{
-        \\    vec2 pixel_coord = uv * total_size;
-        \\    vec2 point = (abs(uv - 0.5) + 0.5) * total_size;
-        \\    if (inCorner(point)) {
-        \\        vec2 rel_0 = point - total_size + corner_radius;
-        \\        if (rel_0.x * rel_0.x + rel_0.y * rel_0.y > corner_radius * corner_radius) discard;
-        \\    }
         \\    fragment = rgba * texture(tex, uv);
+        \\    if (corner_radius <= 0.0) return;
+        \\
+        \\    vec2 p = uv * total_size;
+        \\    vec2 half_size = total_size * 0.5;
+        \\    float radius = min(corner_radius, min(half_size.x, half_size.y));
+        \\    vec2 q = abs(p - half_size) - (half_size - vec2(radius));
+        \\    float dist = length(max(q, 0.0)) - radius;
+        \\    float alpha = 1.0 - smoothstep(0.0, 1.0, dist);
+        \\    fragment.a *= alpha;
         \\}
         ,
         .uniforms = .{ .names = &.{ "tex", "total_size", "corner_radius" }, .types = &.{ .image, .float2, .float } },
@@ -75,22 +72,4 @@ pub const box: render.Program = .{
     },
 };
 
-pub const text_alpha_sample_red_channel: render.Program = .{
-    .vertex = xyuvrgba_vs,
-    .fragment = .{
-        .type = .fragment,
-        .code =
-        \\#version 330 core
-        \\in vec2 uv;
-        \\in vec4 rgba;
-        \\out vec4 frag;
-        \\uniform sampler2D font_tex;
-        \\void main() {
-        \\    frag = vec4(rgba.rgb, rgba.a * texture(font_tex, uv).r);
-        \\}
-        ,
-        .uniforms = .{ .names = &.{"font_tex"}, .types = &.{.image} },
-        .inputs = .{ .names = &.{ "uv", "rgba" }, .types = &.{ .float2, .float4 } },
-        .outputs = .{ .names = &.{"frag"}, .types = &.{.float4} },
-    },
-};
+pub const XyUvRgba = box.Inputs();

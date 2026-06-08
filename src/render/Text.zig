@@ -49,6 +49,17 @@ pub fn setCurFontSize(self: *Text, alloc: std.mem.Allocator, font_size: math.Fra
         gl.GL_UNSIGNED_BYTE,
         gr.value_ptr.bitmap.ptr,
     );
+    const swizzle = [_]gl.GLint{
+        gl.GL_ONE,
+        gl.GL_ONE,
+        gl.GL_ONE,
+        gl.GL_RED,
+    };
+    gl.glTexParameteriv(
+        gl.GL_TEXTURE_2D,
+        gl.GL_TEXTURE_SWIZZLE_RGBA,
+        &swizzle,
+    );
     gl.glTexParameteri(gl.GL_TEXTURE_2D, gl.GL_TEXTURE_MIN_FILTER, gl.GL_LINEAR);
     gl.glTexParameteri(gl.GL_TEXTURE_2D, gl.GL_TEXTURE_MAG_FILTER, gl.GL_LINEAR);
     gl.glTexParameteri(gl.GL_TEXTURE_2D, gl.GL_TEXTURE_WRAP_S, gl.GL_CLAMP_TO_EDGE);
@@ -95,6 +106,9 @@ pub const Baked = struct {
     bitmap: []u8,
     cdata: []stbtt.stbtt_bakedchar,
     font_size: f32,
+    ascent: f32,
+    descent: f32,
+    line_gap: f32,
 
     pub fn init(
         ttf: [:0]const u8,
@@ -123,10 +137,21 @@ pub const Baked = struct {
 
         if (ret < 0) return error.FailedToBakeFont;
 
+        var ascent: c_int = 0;
+        var descent: c_int = 0;
+        var line_gap: c_int = 0;
+        var font_info: stbtt.stbtt_fontinfo = undefined;
+        if (stbtt.stbtt_InitFont(&font_info, ttf, font_offset orelse 0) == 0) return error.FailedToInitFont;
+        stbtt.stbtt_GetFontVMetrics(&font_info, &ascent, &descent, &line_gap);
+        const scale = stbtt.stbtt_ScaleForPixelHeight(&font_info, font_size);
+
         return .{
             .bitmap = bitmap,
             .cdata = cdata,
             .font_size = font_size,
+            .ascent = @as(f32, @floatFromInt(ascent)) * scale,
+            .descent = @as(f32, @floatFromInt(descent)) * scale,
+            .line_gap = @as(f32, @floatFromInt(line_gap)) * scale,
         };
     }
 
@@ -153,13 +178,14 @@ pub fn pushTextVerts(
     content: []const u8,
     top_left: [2]f32,
     color: u32,
-    out: *std.ArrayList(programs.text_alpha_sample_red_channel.Inputs()),
+    out: *std.ArrayList(programs.box.Inputs()),
 ) !math.Cube2 {
     const glyph_renderer = self.glyph_renderers.get(
         self.cur_size orelse return error.NoFontSizeSet,
     ) orelse return error.NotSetUp;
 
-    var x, var y = top_left;
+    var x = top_left[0];
+    var y = top_left[1] + glyph_renderer.ascent;
     const w, const h = self.bitmap_dimensions;
     var q: stbtt.stbtt_aligned_quad = undefined;
     var out_m: math.Cube2 = .initWithSize(.@"0", .init(.{ x, y }));

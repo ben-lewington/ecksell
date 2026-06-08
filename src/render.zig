@@ -3,6 +3,7 @@ const math = @import("math");
 pub const glb = @import("render/gl.zig");
 pub const gl = @import("gl");
 pub const programs = @import("render/programs.zig");
+pub const XyUvRgba = programs.XyUvRgba;
 pub const Text = @import("render/Text.zig");
 const utils = @import("utils.zig");
 
@@ -64,6 +65,7 @@ pub const Program = struct {
                 data: ProgRenderSource,
                 options: struct {
                     mode: glb.DrawMode = .triangles,
+                    draw_subset: ?[2]usize = null,
                 },
             ) !void {
                 gl.glUseProgram(this.program);
@@ -71,7 +73,7 @@ pub const Program = struct {
                 inline for (@typeInfo(@TypeOf(uniforms)).@"struct".fields) |sf| {
                     const loc = gl.glGetUniformLocation(this.program, sf.name);
                     const val = @field(uniforms, sf.name);
-                    std.debug.print("{s}: {}: {any}\n", .{ sf.name, loc, val.data });
+                    // std.debug.print("{s}: {}: {any}\n", .{ sf.name, loc, val.data });
                     if (loc >= 0) {
                         switch (sf.type) {
                             math.Vector(1, gl.GLuint) => {
@@ -92,7 +94,8 @@ pub const Program = struct {
                         }
                     }
                 }
-                gl.glDrawArrays(@intFromEnum(options.mode), 0, @intCast(data.inner.len));
+                const start, const len = if (options.draw_subset) |s| s else .{0, data.inner.len};
+                gl.glDrawArrays(@intFromEnum(options.mode), @intCast(start), @intCast(len));
             }
         };
     }

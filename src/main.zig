@@ -5,6 +5,8 @@ const math = @import("math");
 const window = @import("window");
 const Window = window.Window;
 const Storage = @import("Storage.zig");
+const ui = zl.ui;
+const widget = ui.widget;
 
 const gl = render.gl;
 
@@ -34,82 +36,89 @@ pub fn main(init: std.process.Init) !void {
     try gl.load(win.glLoader());
 
     const ttf: [:0]const u8 = @embedFile("./res/Hack-Regular.ttf");
-    var text_renderer: render.Text = try .init(ttf, init.gpa, .{});
-    defer text_renderer.deinit(init.gpa);
-    try text_renderer.setCurFontSize(init.gpa, cfg.font_size);
+    var ui_state: ui.Ui = .init(try .init(ttf, init.gpa, .{}));
+    defer ui_state.deinit(init.gpa);
+    try ui_state.text_renderer.setCurFontSize(init.gpa, cfg.font_size);
 
-    var white_texture: gl.GLuint = 0;
 
-    gl.glGenTextures(1, &white_texture);
-    gl.glBindTexture(gl.GL_TEXTURE_2D, white_texture);
+    var treeb: widget.Tree.Builder = .{};
+    defer treeb.inner.deinit(init.gpa);
+    const first_box_ix = try treeb.append(init.gpa, .{
+        .type = .box,
+        .layout = .{ .padding = .{ .left = 8, .top = 4, .right = 8, .bottom = 4 } },
+        .style = .{ .color = 0xFF505050, .corner_radius = 5 },
+    });
+    const text_ix = try ui_state.text.intern("Click", init.gpa);
+    const text_node_ix = try treeb.append(init.gpa, .{
+        .parent = first_box_ix,
+        .type = .text,
+        .text_ix = text_ix,
+    });
+    treeb.inner.slice().items(.child_start)[first_box_ix] = text_node_ix;
 
-    var white_texture_pixel: u32 = 0xffffffff;
+    var tree = treeb.toSlice();
 
-    gl.glTexImage2D(
-        gl.GL_TEXTURE_2D,
-        0,
-        gl.GL_RGBA8,
-        1,
-        1,
-        0,
-        gl.GL_RGBA,
-        gl.GL_UNSIGNED_BYTE,
-        &white_texture_pixel,
-    );
+    const font_data = try ui_state.curFontData();
+    try tree.measure(&ui_state.text, font_data);
+    try tree.layout(.init(.{ .x0 = 25, .x1 = 25, .y0 = 600, .y1 = 480 }));
 
-    gl.glTexParameteri(gl.GL_TEXTURE_2D, gl.GL_TEXTURE_MIN_FILTER, gl.GL_NEAREST);
-    gl.glTexParameteri(gl.GL_TEXTURE_2D, gl.GL_TEXTURE_MAG_FILTER, gl.GL_NEAREST);
-    gl.glTexParameteri(gl.GL_TEXTURE_2D, gl.GL_TEXTURE_WRAP_S, gl.GL_CLAMP_TO_EDGE);
-    gl.glTexParameteri(gl.GL_TEXTURE_2D, gl.GL_TEXTURE_WRAP_T, gl.GL_CLAMP_TO_EDGE);
-
-    // const bmw, const bmh = .{ 512, 512 };
-    // var bitmap: [bmw * bmh]u8 = undefined;
-    // var chars: [96]render.Text.stbtt.stbtt_bakedchar = @splat(.{});
-    //
-    // const ret = render.Text.stbtt.stbtt_BakeFontBitmap(ttf, 0, 16.0, &bitmap, bmw, bmh, 32, 96, &chars);
-    // if (ret < 0) return error.UnableToBakeFont;
     const box_prog = render.programs.box;
-
-    const text_prog = render.programs.text_alpha_sample_red_channel;
-    const textp = try text_prog.make();
-
-    var text_verts: std.ArrayList(text_prog.Inputs()) = try .initCapacity(init.gpa, 100);
-
-    const text = "Hello, World";
-    const other_text = "I'm some text";
-    defer text_verts.deinit(init.gpa);
-    const text_bbox = try text_renderer.pushTextVerts(init.gpa, text, .{ 25, 25 }, 0xFFE0E0E0, &text_verts);
-    const other_text_bbox = try text_renderer.pushTextVerts(init.gpa, other_text, .{ 25, 25 + cfg.font_size.real() }, 0xFFE0E0E0, &text_verts);
-
-    std.debug.print("text bounds: {any} {any}\n", .{ text_bbox.inner.data, other_text_bbox.inner.data });
-
-    const rst = textp.makeRenderSourceImm(text_verts.items[0..text_verts.items.len]);
-
     const boxp = try box_prog.make();
-    var box_verts: std.ArrayList(box_prog.Inputs()) = try .initCapacity(init.gpa, std.heap.pageSize() * 100);
+
+    var box_verts: std.ArrayList(render.XyUvRgba) = .empty;
     defer box_verts.deinit(init.gpa);
-    for (@as([]const struct { math.Cube2, u32 }, &.{
-        .{ text_bbox, 0xFFFF5050 },
-        .{ other_text_bbox, 0xFFB01010 },
-    })) |bi| {
-        const b, const color = bi;
-        var b_it = b.iterateRenderVertices();
-        while (b_it.next()) |v| {
-            try box_verts.append(init.gpa, .{
-                .pos = v.pos,
-                .uv_in = v.uv,
-                .rgba_in = .init(.{color}),
-            });
-        }
-    }
-    const rs = boxp.makeRenderSourceImm(box_verts.items[0..box_verts.items.len]);
-
-    gl.glEnable(gl.GL_BLEND);
-    gl.glBlendFunc(gl.GL_SRC_ALPHA, gl.GL_ONE_MINUS_SRC_ALPHA);
-
+    var draw_cmds: std.ArrayList(widget.DrawCmd) = .empty;
+    defer draw_cmds.deinit(init.gpa);
     while (!win.closed()) {
-        defer win.swapBuffers();
-        gl.glClearColor(1, 1, 1, 1);
+        box_verts.clearRetainingCapacity();
+        draw_cmds.clearRetainingCapacity();
+        const len = @divExact(win.queue.type_erased.len, @sizeOf(Window.Event));
+        var mouse_button: ?Window.Event.Mouse = null;
+        if (len > 0) {
+            for (win.queue_buf[0..len]) |ev| {
+                switch (ev) {
+                    .key => |k| {
+                        _ = k;
+                        // std.debug.print("key: {any}\n", .{k});
+                    },
+                    .mouse_button => |mb| {
+                        mouse_button = mb;
+                        // std.debug.print("mouse_button: {any}\n", .{mb});
+                    },
+                    .mouse_move => |mm| {
+                        ui_state.mouse_pos = mm;
+                        // std.debug.print("mouse_move: {any}\n", .{mm.data});
+                    },
+                    .scroll => |s| {
+                        _ = s;
+                        // std.debug.print("scroll: {any}\n", .{s});
+                    },
+                }
+            }
+            win.queue.type_erased.len = 0;
+        }
+        ui_state.updateHoveredNodeFromTree(tree);
+        if (mouse_button) |mb| ui_state.handleMouseButton(mb);
+        if (ui_state.takeClickedNode()) |node_ix| {
+            if (node_ix == first_box_ix) {
+                std.debug.print("button pressed\n", .{});
+            }
+        }
+        try tree.toVerticesWithHover(
+            init.gpa,
+            &ui_state.text,
+            &ui_state.text_renderer,
+            ui_state.box_tex,
+            ui_state.hovered_node,
+            &box_verts,
+            &draw_cmds,
+        );
+
+        const rs = boxp.makeRenderSourceImm(box_verts.items[0..box_verts.items.len]);
+        gl.glEnable(gl.GL_BLEND);
+        gl.glBlendFunc(gl.GL_SRC_ALPHA, gl.GL_ONE_MINUS_SRC_ALPHA);
+
+        gl.glClearColor(0.2, 0.2, 0.2, 1);
         gl.glClear(gl.GL_COLOR_BUFFER_BIT);
         const width, const height = win.getWindowSize();
         gl.glViewport(0, 0, width, height);
@@ -120,18 +129,18 @@ pub fn main(init: std.process.Init) !void {
             0,                                  0,                                    1,
         });
 
-        try boxp.render(.{
-            .pix_to_ndc_affine = pixel_to_ndc_affine,
-            .tex = .initScalar(white_texture),
-            .total_size = .init(.{ 100, 100 }),
-            .corner_radius = .initScalar(5),
-            .depth = .initScalar(0),
-        }, rs, .{});
-        try textp.render(.{
-            .pix_to_ndc_affine = pixel_to_ndc_affine,
-            .font_tex = .init(.{text_renderer.cur_texture.?}),
-            .depth = .initScalar(0),
-        }, rst, .{});
+        for (draw_cmds.items) |cmd| {
+            try boxp.render(.{
+                .pix_to_ndc_affine = pixel_to_ndc_affine,
+                .tex = .initScalar(cmd.texture_id),
+                .total_size = cmd.total_size,
+                .corner_radius = .initScalar(cmd.corner_radius),
+                .depth = .initScalar(0),
+            }, rs, .{
+                .draw_subset = .{ cmd.vertex_start, cmd.vertex_count },
+            });
+        }
+        win.swapBuffers();
     }
 }
 

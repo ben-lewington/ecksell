@@ -98,6 +98,7 @@ pub fn build(b: *std.Build) void {
     });
     zl.addImport("math", math);
     zl.addImport("render", render);
+    zl.addImport("window", window);
 
     const exe = b.addExecutable(.{
         .name = "zl_sheets",
