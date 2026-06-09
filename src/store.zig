@@ -114,6 +114,15 @@ pub const Schema = struct {
 };
 
 pub const Type = packed union(u64) {
+    pub const Tag = enum(u4) {
+        base,
+        composite,
+    };
+
+    pub fn tag(self: Type) Tag {
+        return takeTopEnum(Type, Tag, self);
+    }
+
     /// the "sized" types within the system.
     /// these consist of primitives, fixed len arrays of primitives,
     /// and variable arrays of primitives
@@ -191,7 +200,7 @@ pub const Type = packed union(u64) {
                 _: u7,
             },
             @"var": packed struct {
-                inner: Layout = .array,
+                inner: Layout = .@"var",
                 nullable: u1,
                 _: u7,
             },
@@ -217,15 +226,6 @@ pub const Type = packed union(u64) {
         },
         span: u16,
     },
-
-    pub fn tag(self: Type) Tag {
-        return takeTopEnum(Type, Tag, self);
-    }
-
-    pub const Tag = enum(u4) {
-        base,
-        composite,
-    };
 };
 
 pub fn takeTopEnum(comptime T: type, comptime E: type, t: T) E {

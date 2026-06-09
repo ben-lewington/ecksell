@@ -3,7 +3,7 @@ const math = @import("math");
 const render = @import("../zl.zig").render;
 const XyUvRgba = render.XyUvRgba;
 const ui = @import("root.zig");
-const NodeIx = ui.NodeIx;
+pub const NodeIx = ui.NodeIx;
 
 const NodesSoa = std.MultiArrayList(Node);
 const hover_color = 0xFFFFCC66;
@@ -24,6 +24,19 @@ pub const Tree = struct {
             return .{
                 .inner = self.inner.slice(),
             };
+        }
+
+        pub fn pushAnyComponent(self: *Builder, alloc: std.mem.Allocator, component: anytype) !ui.NodeIx {
+            const PtrC = @TypeOf(component);
+            const cti = @typeInfo(PtrC).pointer;
+            const C = cti.child;
+            switch (cti.size) {
+                .one => {},
+                else => @compileError("expected pointer to a type that implements component, got " ++ @typeName(PtrC))
+            }
+            if (!@hasDecl(C, "buildUi"))
+                @compileError("expected a component type with a concrete buildUi impl, got *" ++ @typeName(C));
+            return try C.buildUi(@ptrCast(component), self, alloc);
         }
     };
 
@@ -114,8 +127,8 @@ pub const Tree = struct {
         };
 
         const padding = self.inner.items(.layout)[node_ix].padding;
-        const child_x = x + padding.leftF32();
-        var cur_y = y + padding.topF32();
+        const child_x = x + padding.get32(.left);
+        var cur_y = y + padding.get32(.top);
         var child_ix = self.inner.items(.child_start)[node_ix];
         while (child_ix) |ch_ix| {
             const ch_w, const ch_h = self.measuredSize(ch_ix);
@@ -280,12 +293,7 @@ pub const Node = struct {
     next_sibling: ?NodeIx = null,
     text_ix: ?ui.TextIx = null,
 
-    layout: struct {
-        width: Size = .auto,
-        height: Size = .auto,
-        padding: EdgeInsets = .{},
-        container: ?enum { row } = null,
-    } = .{},
+    layout: Layout = .{},
 
     style: Style = .{},
 
@@ -301,40 +309,43 @@ pub const Node = struct {
         image,
     };
 
-    pub const Size = struct {
-        pub const Type = enum(u4) {
-            fixed,
-            min,
-            max,
+    pub const Layout = struct {
+        width: Size = .auto,
+        height: Size = .auto,
+        padding: EdgeInsets = .{},
+        container: ?enum { row } = null,
+
+        pub const Size = struct {
+            pub const Type = enum(u4) {
+                fixed,
+                min,
+                max,
+            };
+
+            type: Size.Type = .min,
+            px: f32,
+
+            const auto: Size = .{ .px = 0 };
         };
 
-        type: Size.Type = .min,
-        px: f32,
+        pub const EdgeInsets = struct {
+            left: f16 = 0,
+            top: f16 = 0,
+            right: f16 = 0,
+            bottom: f16 = 0,
 
-        const auto: Size = .{ .px = 0 };
-    };
+            pub fn get32(self: EdgeInsets, comptime field: std.meta.FieldEnum(EdgeInsets)) f32 {
+                return @floatCast(@field(self, @tagName(field)));
+            }
 
-    pub const EdgeInsets = struct {
-        left: f16 = 0,
-        top: f16 = 0,
-        right: f16 = 0,
-        bottom: f16 = 0,
+            pub fn horizontal(self: EdgeInsets) f32 {
+                return self.get32(.left) + self.get32(.right);
+            }
 
-        pub fn leftF32(self: EdgeInsets) f32 {
-            return @floatCast(self.left);
-        }
-
-        pub fn topF32(self: EdgeInsets) f32 {
-            return @floatCast(self.top);
-        }
-
-        pub fn horizontal(self: EdgeInsets) f32 {
-            return @as(f32, @floatCast(self.left)) + @as(f32, @floatCast(self.right));
-        }
-
-        pub fn vertical(self: EdgeInsets) f32 {
-            return @as(f32, @floatCast(self.top)) + @as(f32, @floatCast(self.bottom));
-        }
+            pub fn vertical(self: EdgeInsets) f32 {
+                return self.get32(.top) + self.get32(.bottom);
+            }
+        };
     };
 
     pub const Style = struct {

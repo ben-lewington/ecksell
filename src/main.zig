@@ -7,7 +7,6 @@ const Window = window.Window;
 const Storage = @import("Storage.zig");
 const ui = zl.ui;
 const widget = ui.widget;
-
 const gl = render.gl;
 
 const Rect = math.Vec4;
@@ -29,32 +28,95 @@ var cfg: zl.Config = .{
     .font_size = .int(16),
 };
 
+pub const Component = struct {
+    ptr: *anyopaque,
+    vtable: *const VTable,
+
+    pub const VTable = struct {
+        buildUi: *const fn (*anyopaque, *widget.Tree.Builder, std.mem.Allocator) anyerror!ui.NodeIx,
+    };
+
+    pub fn buildUi(self: Component, tree_builder: *widget.Tree.Builder, alloc: *std.mem.Allocator) !ui.NodeIx {
+        return try self.vtable.buildUi(self.ptr, tree_builder, alloc);
+    }
+};
+
+pub const Button = struct {
+    button_layout: widget.Node.Layout,
+    button_style: widget.Node.Style,
+    text_style: widget.Node.Style,
+    text_ix: ui.TextIx,
+
+    const vtable: Component.VTable = .{
+        .buildUi = &buildUi,
+    };
+
+    pub fn init(
+        text_store: *ui.TextStore,
+        alloc: std.mem.Allocator,
+        button_layout: widget.Node.Layout,
+        button_style: widget.Node.Style,
+        text_content: []const u8,
+        text_style: widget.Node.Style,
+    ) !Button {
+        const text_ix = try text_store.intern(text_content, alloc);
+        return .{
+            .button_layout = button_layout,
+            .button_style = button_style,
+            .text_style = text_style,
+            .text_ix = text_ix,
+        };
+    }
+
+    pub fn component(self: *Button) Component {
+        return .{
+            .ptr = @ptrCast(self),
+            .vtable = &vtable,
+        };
+    }
+
+    pub fn buildUi(this: *anyopaque, tree_b: *widget.Tree.Builder, alloc: std.mem.Allocator) !widget.NodeIx {
+        const self: *Button = @ptrCast(@alignCast(this));
+        const box_ix = try tree_b.append(alloc, .{
+            .type = .box,
+            .layout = self.button_layout,
+            .style = self.button_style,
+        });
+        const text_node_ix = try tree_b.append(alloc, .{
+            .parent = box_ix,
+            .type = .text,
+            .text_ix = self.text_ix,
+            .style = self.text_style,
+        });
+        tree_b.inner.slice().items(.child_start)[box_ix] = text_node_ix;
+        return box_ix;
+    }
+};
+
 pub fn main(init: std.process.Init) !void {
     var win: Window = undefined;
     try win.initPinned(init.io, "zl sheets", 600, 480);
     defer win.deinit();
     try gl.load(win.glLoader());
 
-    const ttf: [:0]const u8 = @embedFile("./res/Hack-Regular.ttf");
+    // const ttf: [:0]const u8 = @embedFile("./res/Hack-Regular.ttf");
+    const ttf: [:0]const u8 = @embedFile("./res/JetBrainsMonoNLNerdFont-SemiBold.ttf");
     var ui_state: ui.Ui = .init(try .init(ttf, init.gpa, .{}));
     defer ui_state.deinit(init.gpa);
     try ui_state.text_renderer.setCurFontSize(init.gpa, cfg.font_size);
 
-
     var treeb: widget.Tree.Builder = .{};
     defer treeb.inner.deinit(init.gpa);
-    const first_box_ix = try treeb.append(init.gpa, .{
-        .type = .box,
-        .layout = .{ .padding = .{ .left = 8, .top = 4, .right = 8, .bottom = 4 } },
-        .style = .{ .color = 0xFF505050, .corner_radius = 5 },
-    });
-    const text_ix = try ui_state.text.intern("Click", init.gpa);
-    const text_node_ix = try treeb.append(init.gpa, .{
-        .parent = first_box_ix,
-        .type = .text,
-        .text_ix = text_ix,
-    });
-    treeb.inner.slice().items(.child_start)[first_box_ix] = text_node_ix;
+    var btn: Button = try .init(
+        &ui_state.text,
+        init.gpa,
+        .{ .padding = .{ .left = 8, .top = 4, .right = 8, .bottom = 4 } },
+        .{ .color = 0xFF505050, .corner_radius = 5 },
+        "Click",
+        .{ .color = 0xFF202020, .corner_radius = 5 },
+    );
+
+    const button_ix = try treeb.pushAnyComponent(init.gpa, &btn);
 
     var tree = treeb.toSlice();
 
@@ -100,7 +162,7 @@ pub fn main(init: std.process.Init) !void {
         ui_state.updateHoveredNodeFromTree(tree);
         if (mouse_button) |mb| ui_state.handleMouseButton(mb);
         if (ui_state.takeClickedNode()) |node_ix| {
-            if (node_ix == first_box_ix) {
+            if (node_ix == button_ix) {
                 std.debug.print("button pressed\n", .{});
             }
         }
