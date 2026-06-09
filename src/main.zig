@@ -116,7 +116,18 @@ pub fn main(init: std.process.Init) !void {
         .{ .color = 0xFF202020, .corner_radius = 5 },
     );
 
+    var btn1: Button = try .init(
+        &ui_state.text,
+        init.gpa,
+        .{ .padding = .{ .left = 8, .top = 4, .right = 8, .bottom = 4 } },
+        .{ .color = 0xFF305030, .corner_radius = 5 },
+        "You can press me",
+        .{ .color = 0xFF606060, .corner_radius = 0 },
+    );
+
     const button_ix = try treeb.pushAnyComponent(init.gpa, &btn);
+    const button1_ix = try treeb.pushAnyComponent(init.gpa, &btn1);
+    treeb.inner.slice().items(.next_sibling)[button_ix] = button1_ix;
 
     var tree = treeb.toSlice();
 
@@ -164,6 +175,8 @@ pub fn main(init: std.process.Init) !void {
         if (ui_state.takeClickedNode()) |node_ix| {
             if (node_ix == button_ix) {
                 std.debug.print("button pressed\n", .{});
+            } else if (node_ix == button1_ix) {
+                std.debug.print("other button pressed\n", .{});
             }
         }
         try tree.toVerticesWithHover(
