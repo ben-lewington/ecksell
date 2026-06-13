@@ -12,7 +12,7 @@ pub fn Matrix(comptime spec: MatrixSpec) type {
                     if (rix == cix) o[rix * spec.m + cix] = 1;
                 }
             }
-            break :b .{ .data = o };
+            break :b .init(o);
         };
 
         comptime matrix_spec: MatrixSpec = spec,

@@ -6,7 +6,7 @@ const window = @import("window");
 const Window = window.Window;
 const Storage = @import("Storage.zig");
 const ui = zl.ui;
-const widget = ui.widget;
+const Tree = ui.Tree;
 const gl = render.gl;
 
 const Rect = math.Vec4;
@@ -28,71 +28,6 @@ var cfg: zl.Config = .{
     .font_size = .int(16),
 };
 
-pub const Component = struct {
-    ptr: *anyopaque,
-    vtable: *const VTable,
-
-    pub const VTable = struct {
-        buildUi: *const fn (*anyopaque, *widget.Tree.Builder, std.mem.Allocator) anyerror!ui.NodeIx,
-    };
-
-    pub fn buildUi(self: Component, tree_builder: *widget.Tree.Builder, alloc: *std.mem.Allocator) !ui.NodeIx {
-        return try self.vtable.buildUi(self.ptr, tree_builder, alloc);
-    }
-};
-
-pub const Button = struct {
-    button_layout: widget.Node.Layout,
-    button_style: widget.Node.Style,
-    text_style: widget.Node.Style,
-    text_ix: ui.TextIx,
-
-    const vtable: Component.VTable = .{
-        .buildUi = &buildUi,
-    };
-
-    pub fn init(
-        text_store: *ui.TextStore,
-        alloc: std.mem.Allocator,
-        button_layout: widget.Node.Layout,
-        button_style: widget.Node.Style,
-        text_content: []const u8,
-        text_style: widget.Node.Style,
-    ) !Button {
-        const text_ix = try text_store.intern(text_content, alloc);
-        return .{
-            .button_layout = button_layout,
-            .button_style = button_style,
-            .text_style = text_style,
-            .text_ix = text_ix,
-        };
-    }
-
-    pub fn component(self: *Button) Component {
-        return .{
-            .ptr = @ptrCast(self),
-            .vtable = &vtable,
-        };
-    }
-
-    pub fn buildUi(this: *anyopaque, tree_b: *widget.Tree.Builder, alloc: std.mem.Allocator) !widget.NodeIx {
-        const self: *Button = @ptrCast(@alignCast(this));
-        const box_ix = try tree_b.append(alloc, .{
-            .type = .box,
-            .layout = self.button_layout,
-            .style = self.button_style,
-        });
-        const text_node_ix = try tree_b.append(alloc, .{
-            .parent = box_ix,
-            .type = .text,
-            .text_ix = self.text_ix,
-            .style = self.text_style,
-        });
-        tree_b.inner.slice().items(.child_start)[box_ix] = text_node_ix;
-        return box_ix;
-    }
-};
-
 pub fn main(init: std.process.Init) !void {
     var win: Window = undefined;
     try win.initPinned(init.io, "zl sheets", 600, 480);
@@ -104,30 +39,65 @@ pub fn main(init: std.process.Init) !void {
     var ui_state: ui.Ui = .init(try .init(ttf, init.gpa, .{}));
     defer ui_state.deinit(init.gpa);
     try ui_state.text_renderer.setCurFontSize(init.gpa, cfg.font_size);
-
-    var treeb: widget.Tree.Builder = .{};
+    var treeb: Tree.Builder = .{};
     defer treeb.inner.deinit(init.gpa);
-    var btn: Button = try .init(
+
+    var btn: ui.Button = try .init(
         &ui_state.text,
         init.gpa,
-        .{ .padding = .{ .left = 8, .top = 4, .right = 8, .bottom = 4 } },
+        .{ .spacing = .{
+            .left = .initPadding(8),
+            .top = .initPadding(4),
+            .right = .initPadding(8),
+            .bottom = .init(4, 4),
+        } },
         .{ .color = 0xFF505050, .corner_radius = 5 },
         "Click",
         .{ .color = 0xFF202020, .corner_radius = 5 },
     );
 
-    var btn1: Button = try .init(
+    var btn1: ui.Button = try .init(
         &ui_state.text,
         init.gpa,
-        .{ .padding = .{ .left = 8, .top = 4, .right = 8, .bottom = 4 } },
-        .{ .color = 0xFF305030, .corner_radius = 5 },
+        .{ .spacing = .{
+            .left = .initPadding(8),
+            .top = .initPadding(4),
+            .right = .initPadding(8),
+            .bottom = .initPadding(4),
+        } },
+        .{ .color = 0xFF507050, .corner_radius = 5 },
         "You can press me",
-        .{ .color = 0xFF606060, .corner_radius = 0 },
+        .{ .color = 0xFF202020, .corner_radius = 0 },
     );
 
     const button_ix = try treeb.pushAnyComponent(init.gpa, &btn);
     const button1_ix = try treeb.pushAnyComponent(init.gpa, &btn1);
     treeb.inner.slice().items(.next_sibling)[button_ix] = button1_ix;
+
+    const input_text_ix = try ui_state.text.newMutable(init.gpa, .{ .initial_capacity = 4 });
+    const input_ix = try treeb.append(init.gpa, .{
+        .type = .box,
+        .layout = .{
+            .width = .{ .type = .fixed, .px = 220 },
+            .height = .{ .type = .fixed, .px = 28 },
+            .spacing = .{
+                .left = .initPadding(8),
+                .top = .initPadding(4),
+                .right = .initPadding(8),
+                .bottom = .initPadding(4),
+            },
+            .overflow = .{.scroll, .visible},
+        },
+        .style = .{ .color = 0xFF303030, .corner_radius = 5 },
+    });
+    const input_text_nodeix = try treeb.append(init.gpa, .{
+        .parent = input_ix,
+        .type = .text,
+        .text_ix = input_text_ix,
+        .style = .{ .color = 0xFFE8E8E8 },
+    });
+    treeb.inner.slice().items(.child_start)[input_ix] = input_text_nodeix;
+    treeb.inner.slice().items(.next_sibling)[button1_ix] = input_ix;
 
     var tree = treeb.toSlice();
 
@@ -136,22 +106,29 @@ pub fn main(init: std.process.Init) !void {
     try tree.layout(.init(.{ .x0 = 25, .x1 = 25, .y0 = 600, .y1 = 480 }));
 
     const box_prog = render.programs.box;
-    const boxp = try box_prog.make();
+    const box_program = try box_prog.make();
 
-    var box_verts: std.ArrayList(render.XyUvRgba) = .empty;
-    defer box_verts.deinit(init.gpa);
-    var draw_cmds: std.ArrayList(widget.DrawCmd) = .empty;
-    defer draw_cmds.deinit(init.gpa);
+    var disp: ui.Tree.Display = .{};
+    defer disp.deinit(init.gpa);
     while (!win.closed()) {
-        box_verts.clearRetainingCapacity();
-        draw_cmds.clearRetainingCapacity();
+        disp.clearRetainingCapacity();
+        const width, const height = win.getWindowSize();
+
         const len = @divExact(win.queue.type_erased.len, @sizeOf(Window.Event));
         var mouse_button: ?Window.Event.Mouse = null;
+        var typed: [64]u8 = undefined;
+        var typed_len: usize = 0;
         if (len > 0) {
             for (win.queue_buf[0..len]) |ev| {
                 switch (ev) {
                     .key => |k| {
-                        _ = k;
+                        if (keyToAscii(k)) |c| {
+                            std.debug.print("key: {}\n", .{c});
+                            if (typed_len < typed.len) {
+                                typed[typed_len] = c;
+                                typed_len += 1;
+                            }
+                        }
                         // std.debug.print("key: {any}\n", .{k});
                     },
                     .mouse_button => |mb| {
@@ -170,8 +147,17 @@ pub fn main(init: std.process.Init) !void {
             }
             win.queue.type_erased.len = 0;
         }
+
         ui_state.updateHoveredNodeFromTree(tree);
         if (mouse_button) |mb| ui_state.handleMouseButton(mb);
+        if (ui_state.focused_node == input_ix and typed_len > 0) {
+            std.debug.print("adding text to input\n", .{});
+            ui_state.text.appendSliceBounded(input_text_ix, typed[0..typed_len]) catch {
+                const r = ui_state.text.regions.items[input_text_ix.inner];
+                try ui_state.text.resizeMutRegion(init.gpa, input_text_ix, 2 * r.cap);
+            };
+            std.debug.print("after append {s}\n", .{ui_state.text.retreive(input_text_ix)});
+        }
         if (ui_state.takeClickedNode()) |node_ix| {
             if (node_ix == button_ix) {
                 std.debug.print("button pressed\n", .{});
@@ -179,23 +165,23 @@ pub fn main(init: std.process.Init) !void {
                 std.debug.print("other button pressed\n", .{});
             }
         }
-        try tree.toVerticesWithHover(
+
+        try tree.measure(&ui_state.text, font_data);
+        try tree.layout(.init(.{ .x0 = 25, .x1 = 25, .y0 = @floatFromInt(width), .y1 = @floatFromInt(height) }));
+        try tree.buildDisplay(
             init.gpa,
             &ui_state.text,
             &ui_state.text_renderer,
             ui_state.box_tex,
             ui_state.hovered_node,
-            &box_verts,
-            &draw_cmds,
+            &disp,
         );
 
-        const rs = boxp.makeRenderSourceImm(box_verts.items[0..box_verts.items.len]);
+        const rs = box_program.makeRenderSourceImm(disp.vertices.items[0..disp.vertices.items.len]);
         gl.glEnable(gl.GL_BLEND);
         gl.glBlendFunc(gl.GL_SRC_ALPHA, gl.GL_ONE_MINUS_SRC_ALPHA);
-
         gl.glClearColor(0.2, 0.2, 0.2, 1);
         gl.glClear(gl.GL_COLOR_BUFFER_BIT);
-        const width, const height = win.getWindowSize();
         gl.glViewport(0, 0, width, height);
 
         const pixel_to_ndc_affine: math.Mat3x3 = .init(.{
@@ -204,8 +190,23 @@ pub fn main(init: std.process.Init) !void {
             0,                                  0,                                    1,
         });
 
-        for (draw_cmds.items) |cmd| {
-            try boxp.render(.{
+        for (disp.draw_cmds.items) |cmd| {
+            gl.glEnable(gl.GL_SCISSOR_TEST);
+
+            const clip = cmd.clip;
+            const x = clip.get(.x, 0);
+            const y = clip.get(.x, 1);
+            const w = clip.sideLen(0);
+            const h = clip.sideLen(1);
+
+            gl.glScissor(
+                @intFromFloat(x),
+                height - @as(c_int, @intFromFloat(y + h)),
+                @intFromFloat(w),
+                @intFromFloat(h),
+            );
+
+            try box_program.render(.{
                 .pix_to_ndc_affine = pixel_to_ndc_affine,
                 .tex = .initScalar(cmd.texture_id),
                 .total_size = cmd.total_size,
@@ -214,9 +215,67 @@ pub fn main(init: std.process.Init) !void {
             }, rs, .{
                 .draw_subset = .{ cmd.vertex_start, cmd.vertex_count },
             });
+
+            gl.glDisable(gl.GL_SCISSOR_TEST);
         }
         win.swapBuffers();
     }
+}
+
+fn keyToAscii(key_event: Window.Event.Key) ?u8 {
+    if (key_event.action != .press and key_event.action != .repeat) return null;
+    const shift = key_event.mods.shift == 1;
+    return switch (key_event.key) {
+        .space => ' ',
+        .a => if (shift) 'A' else 'a',
+        .b => if (shift) 'B' else 'b',
+        .c => if (shift) 'C' else 'c',
+        .d => if (shift) 'D' else 'd',
+        .e => if (shift) 'E' else 'e',
+        .f => if (shift) 'F' else 'f',
+        .g => if (shift) 'G' else 'g',
+        .h => if (shift) 'H' else 'h',
+        .i => if (shift) 'I' else 'i',
+        .j => if (shift) 'J' else 'j',
+        .k => if (shift) 'K' else 'k',
+        .l => if (shift) 'L' else 'l',
+        .m => if (shift) 'M' else 'm',
+        .n => if (shift) 'N' else 'n',
+        .o => if (shift) 'O' else 'o',
+        .p => if (shift) 'P' else 'p',
+        .q => if (shift) 'Q' else 'q',
+        .r => if (shift) 'R' else 'r',
+        .s => if (shift) 'S' else 's',
+        .t => if (shift) 'T' else 't',
+        .u => if (shift) 'U' else 'u',
+        .v => if (shift) 'V' else 'v',
+        .w => if (shift) 'W' else 'w',
+        .x => if (shift) 'X' else 'x',
+        .y => if (shift) 'Y' else 'y',
+        .z => if (shift) 'Z' else 'z',
+        .zero => if (shift) ')' else '0',
+        .one => if (shift) '!' else '1',
+        .two => if (shift) '@' else '2',
+        .three => if (shift) '#' else '3',
+        .four => if (shift) '$' else '4',
+        .five => if (shift) '%' else '5',
+        .six => if (shift) '^' else '6',
+        .seven => if (shift) '&' else '7',
+        .eight => if (shift) '*' else '8',
+        .nine => if (shift) '(' else '9',
+        .minus => if (shift) '_' else '-',
+        .equal => if (shift) '+' else '=',
+        .comma => if (shift) '<' else ',',
+        .period => if (shift) '>' else '.',
+        .slash => if (shift) '?' else '/',
+        .semicolon => if (shift) ':' else ';',
+        .apostrophe => if (shift) '"' else '\'',
+        .left_bracket => if (shift) '{' else '[',
+        .right_bracket => if (shift) '}' else ']',
+        .backslash => if (shift) '|' else '\\',
+        .grave => if (shift) '~' else '`',
+        else => null,
+    };
 }
 
 // pub fn main1(init: std.process.Init) !void {

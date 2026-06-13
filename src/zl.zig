@@ -45,5 +45,5 @@ pub const Config = struct {
 test {
     std.testing.refAllDecls(@This());
     _ = @import("store.zig");
-    _ = @import("ui/widget.zig");
+    _ = @import("ui/Tree.zig");
 }
