@@ -2,11 +2,13 @@ const std = @import("std");
 pub const Tree = @import("Tree.zig");
 pub const Component = @import("Component.zig");
 pub const Button = @import("components/Button.zig");
+pub const Input = @import("components/Input.zig");
 const render = @import("render");
 const math = @import("math");
 const window = @import("../zl.zig").window;
 const gl = render.gl;
 pub const NodeIx = u32;
+
 pub const TextIx = packed struct(u32) {
     mutable: bool,
     inner: u31,

@@ -70,14 +70,10 @@ pub fn main(init: std.process.Init) !void {
         .{ .color = 0xFF202020, .corner_radius = 0 },
     );
 
-    const button_ix = try treeb.pushAnyComponent(init.gpa, &btn);
-    const button1_ix = try treeb.pushAnyComponent(init.gpa, &btn1);
-    treeb.inner.slice().items(.next_sibling)[button_ix] = button1_ix;
-
-    const input_text_ix = try ui_state.text.newMutable(init.gpa, .{ .initial_capacity = 4 });
-    const input_ix = try treeb.append(init.gpa, .{
-        .type = .box,
-        .layout = .{
+    var input: ui.Input = try .init(
+        &ui_state.text,
+        init.gpa,
+        .{
             .width = .{ .type = .fixed, .px = 220 },
             .height = .{ .type = .fixed, .px = 28 },
             .spacing = .{
@@ -86,17 +82,17 @@ pub fn main(init: std.process.Init) !void {
                 .right = .initPadding(8),
                 .bottom = .initPadding(4),
             },
-            .overflow = .{.scroll, .visible},
+            .overflow = .{ .scroll, .visible },
         },
-        .style = .{ .color = 0xFF303030, .corner_radius = 5 },
-    });
-    const input_text_nodeix = try treeb.append(init.gpa, .{
-        .parent = input_ix,
-        .type = .text,
-        .text_ix = input_text_ix,
-        .style = .{ .color = 0xFFE8E8E8 },
-    });
-    treeb.inner.slice().items(.child_start)[input_ix] = input_text_nodeix;
+        .{ .color = 0xFF303030, .corner_radius = 5 },
+        0xFFE8E8E8,
+    );
+
+    const button_ix = try treeb.pushAnyComponent(init.gpa, &btn);
+    const button1_ix = try treeb.pushAnyComponent(init.gpa, &btn1);
+    treeb.inner.slice().items(.next_sibling)[button_ix] = button1_ix;
+
+    const input_ix = try treeb.pushAnyComponent(init.gpa, &input);
     treeb.inner.slice().items(.next_sibling)[button1_ix] = input_ix;
 
     var tree = treeb.toSlice();
@@ -110,24 +106,34 @@ pub fn main(init: std.process.Init) !void {
 
     var disp: ui.Tree.Display = .{};
     defer disp.deinit(init.gpa);
+
     while (!win.closed()) {
         disp.clearRetainingCapacity();
         const width, const height = win.getWindowSize();
 
-        const len = @divExact(win.queue.type_erased.len, @sizeOf(Window.Event));
+        const cur_focused_text_ix: ?ui.TextIx = b: {
+            if (ui_state.focused_node == input_ix) break :b input.input_text_ix;
+            break :b null;
+        };
+        _ = cur_focused_text_ix;
+
+        const queue_len = @divExact(win.queue.type_erased.len, @sizeOf(Window.Event));
         var mouse_button: ?Window.Event.Mouse = null;
-        var typed: [64]u8 = undefined;
-        var typed_len: usize = 0;
-        if (len > 0) {
-            for (win.queue_buf[0..len]) |ev| {
+        if (queue_len > 0) {
+            for (win.queue_buf[0..queue_len]) |ev| {
                 switch (ev) {
                     .key => |k| {
                         if (keyToAscii(k)) |c| {
-                            std.debug.print("key: {}\n", .{c});
-                            if (typed_len < typed.len) {
-                                typed[typed_len] = c;
-                                typed_len += 1;
-                            }
+                            std.debug.print("key: {} {}\n", .{ c, k.action });
+                            ui_state.text.appendBounded(input.input_text_ix, c) catch {
+                                const r = ui_state.text.regions.items[input.input_text_ix.inner];
+                                try ui_state.text.resizeMutRegion(init.gpa, input.input_text_ix, 2 * r.cap);
+                                ui_state.text.appendBounded(input.input_text_ix, c) catch unreachable;
+                            };
+                        }
+                        if (k.key == .backspace and k.action == .press) {
+                            ui_state.text.regions.items[input.input_text_ix.inner].len -|= 1;
+                            std.debug.print("backspace\n", .{});
                         }
                         // std.debug.print("key: {any}\n", .{k});
                     },
@@ -150,14 +156,6 @@ pub fn main(init: std.process.Init) !void {
 
         ui_state.updateHoveredNodeFromTree(tree);
         if (mouse_button) |mb| ui_state.handleMouseButton(mb);
-        if (ui_state.focused_node == input_ix and typed_len > 0) {
-            std.debug.print("adding text to input\n", .{});
-            ui_state.text.appendSliceBounded(input_text_ix, typed[0..typed_len]) catch {
-                const r = ui_state.text.regions.items[input_text_ix.inner];
-                try ui_state.text.resizeMutRegion(init.gpa, input_text_ix, 2 * r.cap);
-            };
-            std.debug.print("after append {s}\n", .{ui_state.text.retreive(input_text_ix)});
-        }
         if (ui_state.takeClickedNode()) |node_ix| {
             if (node_ix == button_ix) {
                 std.debug.print("button pressed\n", .{});
@@ -167,7 +165,9 @@ pub fn main(init: std.process.Init) !void {
         }
 
         try tree.measure(&ui_state.text, font_data);
-        try tree.layout(.init(.{ .x0 = 25, .x1 = 25, .y0 = @floatFromInt(width), .y1 = @floatFromInt(height) }));
+        try tree.layout(.init(
+            .{ .x0 = 25, .x1 = 25, .y0 = @floatFromInt(width), .y1 = @floatFromInt(height) },
+        ));
         try tree.buildDisplay(
             init.gpa,
             &ui_state.text,
@@ -227,32 +227,10 @@ fn keyToAscii(key_event: Window.Event.Key) ?u8 {
     const shift = key_event.mods.shift == 1;
     return switch (key_event.key) {
         .space => ' ',
-        .a => if (shift) 'A' else 'a',
-        .b => if (shift) 'B' else 'b',
-        .c => if (shift) 'C' else 'c',
-        .d => if (shift) 'D' else 'd',
-        .e => if (shift) 'E' else 'e',
-        .f => if (shift) 'F' else 'f',
-        .g => if (shift) 'G' else 'g',
-        .h => if (shift) 'H' else 'h',
-        .i => if (shift) 'I' else 'i',
-        .j => if (shift) 'J' else 'j',
-        .k => if (shift) 'K' else 'k',
-        .l => if (shift) 'L' else 'l',
-        .m => if (shift) 'M' else 'm',
-        .n => if (shift) 'N' else 'n',
-        .o => if (shift) 'O' else 'o',
-        .p => if (shift) 'P' else 'p',
-        .q => if (shift) 'Q' else 'q',
-        .r => if (shift) 'R' else 'r',
-        .s => if (shift) 'S' else 's',
-        .t => if (shift) 'T' else 't',
-        .u => if (shift) 'U' else 'u',
-        .v => if (shift) 'V' else 'v',
-        .w => if (shift) 'W' else 'w',
-        .x => if (shift) 'X' else 'x',
-        .y => if (shift) 'Y' else 'y',
-        .z => if (shift) 'Z' else 'z',
+        .a, .b, .c, .d, .e, .f, .g, .h, .i, .j, .k, .l, .m, .n, .o, .p, .q, .r, .s, .t, .u, .v, .w, .x, .y, .z => b: {
+            const uc: u8 = @intCast(@as(c_int, @intFromEnum(key_event.key)));
+            break :b if (shift) uc else uc + 32;
+        },
         .zero => if (shift) ')' else '0',
         .one => if (shift) '!' else '1',
         .two => if (shift) '@' else '2',

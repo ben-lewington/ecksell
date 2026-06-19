@@ -33,17 +33,13 @@ pub const Program = struct {
         return error.ProgramLinkFailed;
     }
 
-    pub fn Inputs(comptime self: Program) type {
-        return Shader.GpuParams(self.vertex.inputs.names, self.vertex.inputs.types);
-    }
-
     pub fn Compiled(comptime self: Program) type {
         const Uniforms = Shader.Uniforms(&.{ self.vertex, self.fragment });
         return struct {
             const Prog = @This();
-            pub const ProgVertexElem = self.Inputs();
-            pub const ProgRenderSource = RenderSource.Typed(ProgVertexElem);
-            pub const ProgBuffer = Buffer.Typed(ProgVertexElem);
+            const Vert = self.vertex.Inputs;
+            pub const ProgRenderSource = RenderSource.Typed(Vert);
+            pub const ProgBuffer = Buffer.Typed(Vert);
 
             program: gl.GLuint,
 
@@ -53,7 +49,7 @@ pub const Program = struct {
                 return rs;
             }
 
-            pub fn makeRenderSourceImm(this: Prog, data: []const ProgVertexElem) ProgRenderSource {
+            pub fn makeRenderSourceImm(this: Prog, data: []const Vert) ProgRenderSource {
                 var rs: ProgRenderSource = .init();
                 rs.bindData(this.program, .init(data));
                 return rs;
@@ -94,7 +90,7 @@ pub const Program = struct {
                         }
                     }
                 }
-                const start, const len = if (options.draw_subset) |s| s else .{0, data.inner.len};
+                const start, const len = if (options.draw_subset) |s| s else .{ 0, data.inner.len };
                 gl.glDrawArrays(@intFromEnum(options.mode), @intCast(start), @intCast(len));
             }
         };
@@ -235,18 +231,58 @@ pub const Shader = struct {
         }
     },
     code: [:0]const u8,
-    uniforms: struct {
+    uniforms: TypeSig,
+    Inputs: type,
+    Outputs: type,
+
+    pub const TypeSig = struct {
         names: []const []const u8 = &.{},
         types: []const Uniform = &.{},
-    } = .{},
-    inputs: struct {
-        names: []const []const u8 = &.{},
-        types: []const Uniform = &.{},
-    },
-    outputs: struct {
-        names: []const []const u8 = &.{},
-        types: []const Uniform = &.{},
-    },
+
+        pub fn Reify(comptime self: TypeSig) type {
+            const real_types: *const [self.types.len]type = comptime b: {
+                var tys: [self.types.len]type = undefined;
+                for (self.types, 0..) |uty, i| {
+                    tys[i] = uty.Reify();
+                }
+                break :b tys[0..self.types.len];
+            };
+            const attrs: [self.types.len]std.builtin.Type.StructField.Attributes = @splat(.{});
+
+            return @Struct(.auto, null, self.names, real_types, &attrs);
+        }
+
+        pub fn @"union"(comptime inputs: []const TypeSig) TypeSig {
+            comptime {
+                var total_uniform_names = 0;
+                for (inputs) |input| {
+                    total_uniform_names += input.names.len;
+                }
+                var outp_names: [total_uniform_names][]const u8 = undefined;
+                var outp_types: [total_uniform_names]Uniform = undefined;
+                var ix = 0;
+                for (inputs) |input| {
+                    for (input.names, input.types) |name, t| {
+                        var found = false;
+                        for (0..ix) |i| {
+                            if (std.mem.eql(u8, outp_names[i], name)) {
+                                if (outp_types[i] != t)
+                                    @compileError("uniform appears twice with different types");
+                                found = true;
+                            }
+                        }
+                        if (!found) {
+                            outp_names[ix] = name;
+                            outp_types[ix] = t;
+                            ix += 1;
+                        }
+                    }
+                }
+
+                return .{ .names = outp_names[0..ix], .types = outp_types[0..ix] };
+            }
+        }
+    };
 
     pub fn make(comptime self: Shader) !gl.GLuint {
         const shader = gl.glCreateShader(self.type.toGL());
@@ -267,56 +303,18 @@ pub const Shader = struct {
 
     pub fn Uniforms(comptime input_shaders: []const Shader) type {
         comptime {
-            var total_uniform_names = 0;
-            for (input_shaders) |shader| {
-                total_uniform_names += shader.uniforms.names.len;
-            }
-            var outp_names: [total_uniform_names][]const u8 = undefined;
-            var outp_types: [total_uniform_names]Uniform = undefined;
-            var ix = 0;
+            var outp: [input_shaders.len]TypeSig = undefined;
             var PrevOutput: ?type = null;
-            for (input_shaders) |shader| {
-                for (shader.uniforms.names, shader.uniforms.types) |name, t| {
-                    var found = false;
-                    for (0..ix) |i| {
-                        if (std.mem.eql(u8, outp_names[i], name)) {
-                            if (outp_types[i] != t)
-                                @compileError("uniform appears twice with different types");
-                            found = true;
-                        }
-                    }
-                    if (!found) {
-                        outp_names[ix] = name;
-                        outp_types[ix] = t;
-                        ix += 1;
-                    }
-                }
-                const CurInput = GpuParams(shader.inputs.names, shader.inputs.types);
+            for (input_shaders, 0..) |shader, i| {
+                outp[i] = shader.uniforms;
+                const CurInput = shader.Inputs;
                 if (PrevOutput) |P| {
                     utils.expectStructsIsomorphic(P, CurInput);
                 }
-                PrevOutput = GpuParams(shader.outputs.names, shader.outputs.types);
+                PrevOutput = shader.Outputs;
             }
-
-            return GpuParams(outp_names[0..ix], outp_types[0..ix]);
+            return TypeSig.@"union"(outp[0..input_shaders.len]).Reify();
         }
-    }
-
-    fn GpuParams(
-        comptime names: []const []const u8,
-        comptime types: []const Uniform,
-    ) type {
-        const real_types: *const [types.len]type = comptime b: {
-            var tys: [types.len]type = undefined;
-            for (types, 0..) |uty, i| {
-                tys[i] = uty.Reify();
-            }
-            break :b tys[0..types.len];
-        };
-
-        const attrs: [types.len]std.builtin.Type.StructField.Attributes = @splat(.{});
-
-        return @Struct(.auto, null, names, real_types, &attrs);
     }
 };
 

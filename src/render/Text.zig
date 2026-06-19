@@ -178,7 +178,7 @@ pub fn pushTextVerts(
     content: []const u8,
     top_left: [2]f32,
     color: u32,
-    out: *std.ArrayList(programs.box.Inputs()),
+    out: *std.ArrayList(programs.XyUvRgba),
 ) !math.Cube2 {
     const glyph_renderer = self.glyph_renderers.get(
         self.cur_size orelse return error.NoFontSizeSet,
@@ -208,13 +208,13 @@ pub fn pushTextVerts(
         }), &out_m);
 
         try out.appendSlice(alloc, &.{
-            .{ .pos = .init(.{ x0, y0 }), .uv_in = .init(.{ q.s0, q.t0 }), .rgba_in = .init(.{color | 0xFF000000}) },
-            .{ .pos = .init(.{ x1, y0 }), .uv_in = .init(.{ q.s1, q.t0 }), .rgba_in = .init(.{color | 0xFF000000}) },
-            .{ .pos = .init(.{ x1, y1 }), .uv_in = .init(.{ q.s1, q.t1 }), .rgba_in = .init(.{color | 0xFF000000}) },
+            .{ .pos = .init(.{ x0, y0 }), .uv = .init(.{ q.s0, q.t0 }), .rgba = .init(.{color | 0xFF000000}) },
+            .{ .pos = .init(.{ x1, y0 }), .uv = .init(.{ q.s1, q.t0 }), .rgba = .init(.{color | 0xFF000000}) },
+            .{ .pos = .init(.{ x1, y1 }), .uv = .init(.{ q.s1, q.t1 }), .rgba = .init(.{color | 0xFF000000}) },
 
-            .{ .pos = .init(.{ x0, y0 }), .uv_in = .init(.{ q.s0, q.t0 }), .rgba_in = .init(.{color | 0xFF000000}) },
-            .{ .pos = .init(.{ x1, y1 }), .uv_in = .init(.{ q.s1, q.t1 }), .rgba_in = .init(.{color | 0xFF000000}) },
-            .{ .pos = .init(.{ x0, y1 }), .uv_in = .init(.{ q.s0, q.t1 }), .rgba_in = .init(.{color | 0xFF000000}) },
+            .{ .pos = .init(.{ x0, y0 }), .uv = .init(.{ q.s0, q.t0 }), .rgba = .init(.{color | 0xFF000000}) },
+            .{ .pos = .init(.{ x1, y1 }), .uv = .init(.{ q.s1, q.t1 }), .rgba = .init(.{color | 0xFF000000}) },
+            .{ .pos = .init(.{ x0, y1 }), .uv = .init(.{ q.s0, q.t1 }), .rgba = .init(.{color | 0xFF000000}) },
         });
     }
 

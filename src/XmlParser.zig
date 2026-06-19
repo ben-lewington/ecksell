@@ -43,11 +43,9 @@ pub fn next(self: *Parser, content_writer: *std.Io.Writer) !?Item {
         };
     }
 
-    var tag_content = self.reader.peekDelimiterInclusive('>') catch |e| {
-        switch (e) {
-            error.EndOfStream => return null,
-            else => return e,
-        }
+    var tag_content = self.reader.peekDelimiterInclusive('>') catch |e| switch (e) {
+        error.EndOfStream => return null,
+        else => return e,
     };
     self.next_discard = tag_content.len;
 

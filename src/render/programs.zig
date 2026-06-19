@@ -1,3 +1,4 @@
+const math = @import("math");
 const render = @import("../render.zig");
 
 pub const xyuvrgba_vs: render.Shader = .{
@@ -5,36 +6,37 @@ pub const xyuvrgba_vs: render.Shader = .{
     .code =
     \\#version 330 core
     \\layout(location = 0) in vec2 pos;
-    \\layout(location = 1) in vec2 uv_in;
-    \\layout(location = 2) in uint rgba_in;
-    \\out vec2 uv;
-    \\out vec4 rgba;
+    \\layout(location = 1) in vec2 uv;
+    \\layout(location = 2) in uint rgba;
+    \\out vec2 uv_out;
+    \\out vec4 rgba_out;
     \\uniform mat3x3 pix_to_ndc_affine;
     \\uniform float depth;
-    \\
-    \\vec4 unpack_rgba(uint c)
-    \\{
-    \\    return vec4(
-    \\        float((c >>  0u) & 0xffu),
-    \\        float((c >>  8u) & 0xffu),
-    \\        float((c >> 16u) & 0xffu),
-    \\        float((c >> 24u) & 0xffu)
-    \\    ) / 255.0;
-    \\}
     \\
     \\void main() {
     \\    vec3 to_ndc = pix_to_ndc_affine * vec3(pos, 1.0);
     \\    gl_Position = vec4(to_ndc.xy, depth, 1.0);
-    \\    uv = uv_in;
-    \\    rgba = unpack_rgba(rgba_in);
+    \\    uv_out = uv;
+    \\    rgba_out = vec4(
+    \\        float((rgba >>  0u) & 0xffu),
+    \\        float((rgba >>  8u) & 0xffu),
+    \\        float((rgba >> 16u) & 0xffu),
+    \\        float((rgba >> 24u) & 0xffu)
+    \\    ) / 255.0;
     \\}
     ,
     .uniforms = .{ .names = &.{ "pix_to_ndc_affine", "depth" }, .types = &.{ .mat3x3, .float } },
-    .inputs = .{
-        .names = &.{ "pos", "uv_in", "rgba_in" },
-        .types = &.{ .float2, .float2, .uint },
+    .Inputs = XyUvRgba,
+    .Outputs = struct {
+        uv_out: math.Vec2,
+        rgba_out: math.Vec4,
     },
-    .outputs = .{ .names = &.{ "uv", "rgba" }, .types = &.{ .float2, .float4 } },
+};
+
+pub const XyUvRgba = struct {
+    pos: math.Vec2,
+    uv: math.Vec2,
+    rgba: math.PosLattice1,
 };
 
 pub const box: render.Program = .{
@@ -43,8 +45,8 @@ pub const box: render.Program = .{
         .type = .fragment,
         .code =
         \\#version 330
-        \\in vec2 uv;
-        \\in vec4 rgba;
+        \\in vec2 uv_out;
+        \\in vec4 rgba_out;
         \\
         \\out vec4 fragment;
         \\
@@ -54,10 +56,10 @@ pub const box: render.Program = .{
         \\
         \\void main()
         \\{
-        \\    fragment = rgba * texture(tex, uv);
+        \\    fragment = rgba_out * texture(tex, uv_out);
         \\    if (corner_radius <= 0.0) return;
         \\
-        \\    vec2 p = uv * total_size;
+        \\    vec2 p = uv_out * total_size;
         \\    vec2 half_size = total_size * 0.5;
         \\    float radius = min(corner_radius, min(half_size.x, half_size.y));
         \\    vec2 q = abs(p - half_size) - (half_size - vec2(radius));
@@ -66,10 +68,16 @@ pub const box: render.Program = .{
         \\    fragment.a *= alpha;
         \\}
         ,
-        .uniforms = .{ .names = &.{ "tex", "total_size", "corner_radius" }, .types = &.{ .image, .float2, .float } },
-        .inputs = .{ .names = &.{ "uv", "rgba" }, .types = &.{ .float2, .float4 } },
-        .outputs = .{ .names = &.{"fragment"}, .types = &.{.float4} },
+        .uniforms = .{
+            .names = &.{ "tex", "total_size", "corner_radius" },
+            .types = &.{ .image, .float2, .float },
+        },
+        .Inputs = struct {
+            uv_out: math.Vec2,
+            rgba_out: math.Vec4,
+        },
+        .Outputs = struct {
+            fragment: math.Vec4,
+        },
     },
 };
-
-pub const XyUvRgba = box.Inputs();

@@ -234,18 +234,19 @@ pub fn layout(self: *Tree, window_bounds: math.Cube2) !void {
 
 pub fn layoutNode(self: *Tree, node_ix: NodeIx, bounds: math.Cube2, clip: math.Cube2) !void {
     const meas = self.inner.items(.measure)[node_ix];
-    const w: f32 = switch (self.inner.items(.layout)[node_ix].width.type) {
-        .fixed => meas[0].?,
-        .min => @max(meas[0] orelse 0, meas[2] orelse 0),
-        .max => bounds.sideLen(0),
-    };
-    const h: f32 = switch (self.inner.items(.layout)[node_ix].height.type) {
-        .fixed => meas[1].?,
-        .min => @max(meas[1] orelse 0, meas[3] orelse 0),
-        .max => bounds.sideLen(1),
-    };
-    const x = bounds.get(.x, 0);
-    const y = bounds.get(.x, 1);
+    const layout_items = self.inner.items(.layout);
+
+    const meas_x, const meas_y, const child_meas_x, const child_meas_y = meas;
+    const w, const h = @as([2]f32, switch (layout_items[node_ix].width.type) {
+        .fixed => .{ meas_x.?, meas_y.? },
+        .min => .{
+            @max(meas_x orelse 0, child_meas_x orelse 0),
+            @max(meas_y orelse 0, child_meas_y orelse 0),
+        },
+        .max => .{ bounds.sideLen(0), bounds.sideLen(1) },
+    });
+
+    const x, const y = .{ bounds.get(.x, 0), bounds.get(.x, 1) };
     const node_bounds: math.Cube2 = .init(.{
         .x0 = x,
         .x1 = y,
@@ -259,11 +260,11 @@ pub fn layoutNode(self: *Tree, node_ix: NodeIx, bounds: math.Cube2, clip: math.C
         .clip = node_clip,
     };
 
-    const layout_items = self.inner.items(.layout);
     const layo = &layout_items[node_ix];
     const spacing = layo.spacing;
-    const content_w = meas[2] orelse 0;
-    const content_h = meas[3] orelse 0;
+    const content_w = child_meas_x orelse 0;
+    const content_h = child_meas_y orelse 0;
+
     layo.scroll.data[0] = switch (layo.overflow[0]) {
         .visible, .clip => 0,
         .scroll => @max(content_w - node_bounds.sideLen(0), 0),
@@ -274,6 +275,7 @@ pub fn layoutNode(self: *Tree, node_ix: NodeIx, bounds: math.Cube2, clip: math.C
         .scroll => @max(content_h - node_bounds.sideLen(1), 0),
         .wrap, .ellipsis => unreachable,
     };
+
     const scroll_x, const scroll_y = layo.scroll.data;
     const child_x = x + spacing.get(.left, .in) - scroll_x;
     var cur_y = y + spacing.get(.top, .in) - scroll_y;
@@ -317,6 +319,18 @@ fn measuredSize(self: *const Tree, node_ix: NodeIx) [2]f32 {
         },
     };
 }
+
+
+pub const DrawCmd = struct {
+    node_ix: NodeIx,
+    texture_id: render.gl.GLuint,
+    bounds: math.Cube2,
+    clip: math.Cube2,
+    total_size: math.Vec2,
+    corner_radius: f32 = 0,
+    vertex_start: usize,
+    vertex_count: usize,
+};
 
 pub const Display = struct {
     vertices: std.ArrayList(XyUvRgba) = .empty,
@@ -408,8 +422,8 @@ fn nodeToVertices(
             while (b_it.next()) |v| {
                 try out.vertices.append(alloc, .{
                     .pos = v.pos,
-                    .uv_in = v.uv,
-                    .rgba_in = .init(.{color}),
+                    .uv = v.uv,
+                    .rgba = .init(.{color}),
                 });
             }
 
@@ -455,17 +469,6 @@ fn nodeToVertices(
         .image => unreachable,
     }
 }
-
-pub const DrawCmd = struct {
-    node_ix: NodeIx,
-    texture_id: render.gl.GLuint,
-    bounds: math.Cube2,
-    clip: math.Cube2,
-    total_size: math.Vec2,
-    corner_radius: f32 = 0,
-    vertex_start: usize,
-    vertex_count: usize,
-};
 
 test "sanity" {
     const alloc = std.testing.allocator;
@@ -551,13 +554,13 @@ test "sanity" {
     try std.testing.expectEqual(@as(usize, 84), disp.vertices.items.len);
     try std.testing.expectEqualDeep(XyUvRgba{
         .pos = .init(.{ 5, 7 }),
-        .uv_in = .init(.{ 0, 0 }),
-        .rgba_in = .init(.{0xFF336699}),
+        .uv = .init(.{ 0, 0 }),
+        .rgba = .init(.{0xFF336699}),
     }, disp.vertices.items[0]);
     try std.testing.expectEqualDeep(XyUvRgba{
         .pos = .init(.{ 5, 31 }),
-        .uv_in = .init(.{ 0, 0 }),
-        .rgba_in = .init(.{0xFF112233}),
+        .uv = .init(.{ 0, 0 }),
+        .rgba = .init(.{0xFF112233}),
     }, disp.vertices.items[78]);
     try std.testing.expectEqualSlices(DrawCmd, &.{
         .{ .node_ix = root_ix, .texture_id = 42, .bounds = p[0].bounds, .clip = p[0].clip, .total_size = .init(.{ 50, 50 }), .corner_radius = 4, .vertex_start = 0, .vertex_count = 6 },
