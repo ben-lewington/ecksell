@@ -103,34 +103,32 @@ pub fn Matrix(comptime spec: MatrixSpec) type {
             // to walk this effectively, we keep track of which cells we have visited, and consume any
             // cycles by chaining swaps
             var visited: [spec.len()]bool = @splat(false);
-            for (0..spec.m) |c_in| {
-                for (0..spec.n) |r_in| {
-                    const start_ix = r_in * spec.m + c_in;
-                    if (visited[start_ix]) continue;
+            for (0..spec.m) |c_in| for (0..spec.n) |r_in| {
+                const start_ix = r_in * spec.m + c_in;
+                if (visited[start_ix]) continue;
 
-                    var cur_ix = start_ix;
-                    var tmp = self.data[cur_ix];
-                    var r = r_in;
-                    var c = c_in;
-                    while (true) {
-                        const next_ix = c * spec.n + r;
+                var cur_ix = start_ix;
+                var tmp = self.data[cur_ix];
+                var r = r_in;
+                var c = c_in;
+                while (true) {
+                    const next_ix = c * spec.n + r;
 
-                        if (next_ix == start_ix) {
-                            self.data[next_ix] = tmp;
-                            visited[cur_ix] = true;
-                            visited[next_ix] = true;
-                            break;
-                        }
-                        std.mem.swap(spec.Repr, &tmp, &self.data[next_ix]);
-
+                    if (next_ix == start_ix) {
+                        self.data[next_ix] = tmp;
                         visited[cur_ix] = true;
-                        cur_ix = next_ix;
-
-                        r = @divFloor(cur_ix, spec.m);
-                        c = @mod(cur_ix, spec.m);
+                        visited[next_ix] = true;
+                        break;
                     }
+                    std.mem.swap(spec.Repr, &tmp, &self.data[next_ix]);
+
+                    visited[cur_ix] = true;
+                    cur_ix = next_ix;
+
+                    r = @divFloor(cur_ix, spec.m);
+                    c = @mod(cur_ix, spec.m);
                 }
-            }
+            };
             return @ptrCast(self);
         }
 
@@ -303,7 +301,10 @@ pub fn matrixCast(v: anytype) Matrix(v.matrix_spec) {
     return v;
 }
 
-fn anyMatMul(left: anytype, right: anytype, out: *Matrix(MatrixSpec.mulSpec(left.matrix_spec, right.matrix_spec))) void {
+fn anyMatMul(left: anytype, right: anytype, out: *Matrix(MatrixSpec.mulSpec(
+    left.matrix_spec,
+    right.matrix_spec,
+))) void {
     const lsp = left.matrix_spec;
     const rsp = right.matrix_spec;
 

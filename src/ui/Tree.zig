@@ -158,11 +158,11 @@ pub const Builder = struct {
     pub fn pushAnyComponent(self: *Builder, alloc: std.mem.Allocator, component: anytype) !ui.NodeIx {
         const PtrC = @TypeOf(component);
         const cti = @typeInfo(PtrC).pointer;
-        const C = cti.child;
         switch (cti.size) {
             .one => {},
             else => @compileError("expected pointer to a type that implements component, got " ++ @typeName(PtrC)),
         }
+        const C = cti.child;
         if (!@hasDecl(C, "buildUi"))
             @compileError("expected a component type with a concrete buildUi impl, got *" ++ @typeName(C));
         return try C.buildUi(@ptrCast(component), self, alloc);
