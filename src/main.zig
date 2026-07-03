@@ -63,7 +63,7 @@ pub fn main(init: std.process.Init) !void {
             .left = .initPadding(8),
             .top = .initPadding(4),
             .right = .initPadding(8),
-            .bottom = .initPadding(4),
+            .bottom = .init(4, 4),
         } },
         .{ .color = 0xFF507050, .corner_radius = 5 },
         "You can press me",
@@ -80,7 +80,25 @@ pub fn main(init: std.process.Init) !void {
                 .left = .initPadding(8),
                 .top = .initPadding(4),
                 .right = .initPadding(8),
-                .bottom = .initPadding(4),
+                .bottom = .init(4, 4),
+            },
+            .overflow = .{ .scroll, .visible },
+        },
+        .{ .color = 0xFF303030, .corner_radius = 5 },
+        0xFFE8E8E8,
+    );
+
+    var input1: ui.Input = try .init(
+        &ui_state.text,
+        init.gpa,
+        .{
+            .width = .{ .type = .fixed, .px = 220 },
+            .height = .{ .type = .fixed, .px = 28 },
+            .spacing = .{
+                .left = .initPadding(8),
+                .top = .initPadding(4),
+                .right = .initPadding(8),
+                .bottom = .init(4, 4),
             },
             .overflow = .{ .scroll, .visible },
         },
@@ -94,6 +112,9 @@ pub fn main(init: std.process.Init) !void {
 
     const input_ix = try treeb.pushAnyComponent(init.gpa, &input);
     treeb.inner.slice().items(.next_sibling)[button1_ix] = input_ix;
+
+    const input1_ix = try treeb.pushAnyComponent(init.gpa, &input1);
+    treeb.inner.slice().items(.next_sibling)[input_ix] = input1_ix;
 
     var tree = treeb.toSlice();
 
@@ -112,27 +133,30 @@ pub fn main(init: std.process.Init) !void {
         const width, const height = win.getWindowSize();
 
         const cur_focused_text_ix: ?ui.TextIx = b: {
-            if (ui_state.focused_node == input_ix) break :b input.input_text_ix;
+            if (ui_state.hovered_node == input_ix) break :b input.input_text_ix;
+            if (ui_state.hovered_node == input1_ix) break :b input1.input_text_ix;
             break :b null;
         };
-        _ = cur_focused_text_ix;
 
         const queue_len = @divExact(win.queue.type_erased.len, @sizeOf(Window.Event));
         var mouse_button: ?Window.Event.Mouse = null;
         if (queue_len > 0) {
             for (win.queue_buf[0..queue_len]) |ev| {
                 switch (ev) {
+                    // TODO: handle repeat key presses with a 350ms delay, on a 40ms repeat
                     .key => |k| {
+                        std.debug.print("text_ix: {any}\n", .{ cur_focused_text_ix });
+                        const text_ix = cur_focused_text_ix orelse continue;
                         if (keyToAscii(k)) |c| {
                             std.debug.print("key: {} {}\n", .{ c, k.action });
-                            ui_state.text.appendBounded(input.input_text_ix, c) catch {
-                                const r = ui_state.text.regions.items[input.input_text_ix.inner];
-                                try ui_state.text.resizeMutRegion(init.gpa, input.input_text_ix, 2 * r.cap);
-                                ui_state.text.appendBounded(input.input_text_ix, c) catch unreachable;
+                            ui_state.text.appendBounded(text_ix, c) catch {
+                                const r = ui_state.text.regions.items[text_ix.inner];
+                                try ui_state.text.resizeMutRegion(init.gpa, text_ix, 2 * r.cap);
+                                ui_state.text.appendBounded(text_ix, c) catch unreachable;
                             };
                         }
                         if (k.key == .backspace and k.action == .press) {
-                            ui_state.text.regions.items[input.input_text_ix.inner].len -|= 1;
+                            ui_state.text.regions.items[text_ix.inner].len -|= 1;
                             std.debug.print("backspace\n", .{});
                         }
                         // std.debug.print("key: {any}\n", .{k});
@@ -165,9 +189,12 @@ pub fn main(init: std.process.Init) !void {
         }
 
         try tree.measure(&ui_state.text, font_data);
-        try tree.layout(.init(
-            .{ .x0 = 25, .x1 = 25, .y0 = @floatFromInt(width), .y1 = @floatFromInt(height) },
-        ));
+        try tree.layout(.init(.{
+            .x0 = 25,
+            .x1 = 25,
+            .y0 = @floatFromInt(width),
+            .y1 = @floatFromInt(height),
+        }));
         try tree.buildDisplay(
             init.gpa,
             &ui_state.text,

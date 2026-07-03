@@ -52,7 +52,7 @@ test {
 
 pub fn IndexStr(comptime alphabet: []const u8) type {
     const base = alphabet.len;
-    const max_len = freeMonoidReprLen(base, std.math.maxInt(isize));
+    const max_len = wordLenInBase(base, std.math.maxInt(isize));
     comptime {
         for (0..base) |i|
             for (i + 1..base) |j|
@@ -61,49 +61,71 @@ pub fn IndexStr(comptime alphabet: []const u8) type {
     }
 
     return struct {
-        fn castInput(index: anytype) usize {
-            const Ty = @TypeOf(index);
-            if (Ty == usize) return index;
-            if (Ty == isize and index < 0) return 0;
-            if (Ty == isize) return @as(usize, index);
-            if (Ty == comptime_int and index < 0) return 0;
-            if (Ty == comptime_int) return @as(usize, index);
-            @compileError(std.fmt.comptimePrint("unsupported type {s}", .{@typeName(Ty)}));
-        }
-
-        pub fn convert(index: anytype) struct { buf: [max_len]u8, len: usize } {
-            var val: usize = castInput(index);
-            const len = freeMonoidReprLen(base, index);
+        pub const Repr = struct { buf: [max_len]u8, len: u16 };
+        pub fn convert(index: usize) Repr {
+            std.debug.assert(index > 0);
+            var val: usize = index;
+            const len = wordLenInBase(base, index);
 
             var ret: [max_len]u8 = undefined;
             for (0..len) |i| {
-                ret[len - 1 - i] = alphabet[val % base];
-                if (val / base >= 1) {
-                    val = (val / base) - 1;
-                } else break;
+                val -= 1;
+                const mod = val % base;
+                ret[len - 1 - i] = alphabet[mod];
+                val = @divFloor(val, base);
             }
 
             return .{
                 .buf = ret,
-                .len = len,
+                .len = @intCast(len),
             };
         }
     };
 }
 
-fn freeMonoidReprLen(base: usize, p: usize) usize {
-    var pp = p;
-    var ret: usize = 1;
+fn wordLenInBase(base: usize, n: usize) usize {
+    std.debug.assert(base > 1);
+    var pp = n;
+    var ret: usize = 0;
+    while (pp > 0) {
+        pp = @divFloor(pp - 1, base);
 
-    while (pp != 0) {
-        // if this overflows, as p is a usize, it must be of len `ret`
-        const br = std.math.powi(usize, base, ret) catch return ret;
-
-        if (pp < br) return ret;
-
-        pp -= br;
         ret += 1;
     }
-
     return ret;
+}
+
+test {
+    const Ix = IndexStr("AB");
+
+    var ix = Ix.convert(1);
+    try std.testing.expectEqualSlices(u8, "A", ix.buf[0..ix.len]);
+    ix = Ix.convert(2);
+    try std.testing.expectEqualSlices(u8, "B", ix.buf[0..ix.len]);
+    ix = Ix.convert(3);
+    try std.testing.expectEqualSlices(u8, "AA", ix.buf[0..ix.len]);
+    ix = Ix.convert(4);
+    try std.testing.expectEqualSlices(u8, "AB", ix.buf[0..ix.len]);
+    ix = Ix.convert(5);
+    try std.testing.expectEqualSlices(u8, "BA", ix.buf[0..ix.len]);
+    ix = Ix.convert(6);
+    try std.testing.expectEqualSlices(u8, "BB", ix.buf[0..ix.len]);
+    ix = Ix.convert(7);
+    try std.testing.expectEqualSlices(u8, "AAA", ix.buf[0..ix.len]);
+
+    const Ix0 = IndexStr("ABC");
+    var ix0 = Ix0.convert(1);
+    try std.testing.expectEqualSlices(u8, "A", ix0.buf[0..ix0.len]);
+    ix0 = Ix0.convert(2);
+    try std.testing.expectEqualSlices(u8, "B", ix0.buf[0..ix0.len]);
+    ix0 = Ix0.convert(3);
+    try std.testing.expectEqualSlices(u8, "C", ix0.buf[0..ix0.len]);
+    ix0 = Ix0.convert(4);
+    try std.testing.expectEqualSlices(u8, "AA", ix0.buf[0..ix0.len]);
+    ix0 = Ix0.convert(5);
+    try std.testing.expectEqualSlices(u8, "AB", ix0.buf[0..ix0.len]);
+    ix0 = Ix0.convert(6);
+    try std.testing.expectEqualSlices(u8, "AC", ix0.buf[0..ix0.len]);
+    ix0 = Ix0.convert(7);
+    try std.testing.expectEqualSlices(u8, "BA", ix0.buf[0..ix0.len]);
 }

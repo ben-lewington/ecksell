@@ -348,4 +348,5 @@ pub const Uniform = enum {
 
 test {
     std.testing.refAllDecls(@This());
+    _ = @import("utils.zig");
 }
