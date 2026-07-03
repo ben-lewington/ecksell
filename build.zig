@@ -11,14 +11,14 @@ pub fn build(b: *std.Build) void {
 
     const exe = b.addExecutable(.{
         .name = "zl_sheets",
-        .root_source_file = .{ .path = "src/main.zig" },
+        .root_source_file = .{ .src_path = .{ .owner = b, .sub_path = "src/main.zig" } },
         .target = target,
         .optimize = optimize,
     });
 
     exe.addIncludePath(rl.getEmittedIncludeTree());
-    exe.addIncludePath(.{ .path = "lib/raygui/src" });
-    exe.addRPath(.{ .path = "src" });
+    exe.addIncludePath(.{ .src_path = .{ .owner = b, .sub_path = "lib/raygui/src" } });
+    exe.addRPath(.{ .src_path = .{ .owner = b, .sub_path = "src" } });
     exe.linkLibrary(rl);
 
     b.installArtifact(exe);

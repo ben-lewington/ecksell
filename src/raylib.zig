@@ -121,17 +121,15 @@ pub const KeyboardKey = enum(c_int) {
     volume_up = 24,
     volume_down = 25,
 
-    const Self = @This();
-
-    pub inline fn literally(s: Self) c_int {
+    pub inline fn literally(s: KeyboardKey) c_int {
         return @intFromEnum(s);
     }
 
     pub fn CaptureGroup(comptime S: type, comptime config: struct {
-        unique_keys: []const Self,
-        modifier: Self = .null,
+        unique_keys: []const KeyboardKey,
+        modifier: KeyboardKey = .null,
     }) type {
-        const keys = @typeInfo(Self).Enum.fields;
+        const keys = @typeInfo(KeyboardKey).Enum.fields;
         // multiplier for the number of unique keys (2 if modifier else 1)
         const mod: u8 = @as(u8, @intCast(@intFromBool(config.modifier != .null))) + 1;
         const capture_key_len = config.unique_keys.len * mod;
